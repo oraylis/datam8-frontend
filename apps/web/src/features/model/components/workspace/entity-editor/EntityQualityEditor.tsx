@@ -1,5 +1,5 @@
 import { useId, useImperativeHandle, useState, type Ref } from "react";
-import { Copy, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Copy, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import {
   Button,
   Checkbox,
@@ -13,15 +13,13 @@ import {
   Input,
   Textarea,
 } from "@datam8/ui";
-import type { Quality } from "../../../generated-schema-types";
-import type { ModelEntity } from "../../../model-types";
+import type {
+  NativeDefinition,
+  Quality,
+} from "../../../generated-schema-types";
 import { IconBtn } from "../common/IconBtn";
-import {
-  parseQualityArguments,
-  qualityErrors,
-  type QualityCheck,
-} from "./quality";
-import { QualityArgumentsEditor } from "./QualityArgumentsEditor";
+import { parseQualityJson, qualityErrors, type QualityCheck } from "./quality";
+import { QualityJsonEditor } from "./QualityArgumentsEditor";
 import {
   argumentEntries,
   argumentEntriesJson,
@@ -32,23 +30,30 @@ import "./quality-editor.css";
 type Draft = {
   id: string;
   execution: "enforcement" | "monitoring";
-  severity: "error" | "warning";
+  severity: NonNullable<QualityCheck["severity"]>;
+  enabled: boolean;
+  onViolation: NonNullable<QualityCheck["onViolation"]> | "default";
   description: string;
   expression: string;
   definition: "sql" | "native";
-  function: string;
-  arguments: string;
+  dialect: string;
+  format: NativeDefinition["format"];
+  yaml: string;
+  text: string;
+  json: string;
+  root: "object" | "array";
   argumentMode: "fields" | "json";
   argumentRows: ArgumentEntry[];
   aggregate: boolean;
   sql: string;
   onEmpty: "evaluate" | "no_data";
 };
-type ReferenceDraft = {
-  original: string | null;
-  alias: string;
-  entityId: string;
-};
+const violationOptions = [
+  { value: "quarantine", label: "Quarantine" },
+  { value: "keep", label: "Keep" },
+  { value: "drop", label: "Drop" },
+  { value: "fail", label: "Fail" },
+];
 
 export type EntityQualityEditorHandle = {
   addSqlCheck: () => void;
@@ -58,13 +63,11 @@ export type EntityQualityEditorHandle = {
 export function EntityQualityEditor({
   ref,
   quality,
-  modelEntities = [],
   onChange,
   saveError,
 }: {
   ref?: Ref<EntityQualityEditorHandle>;
   quality?: Quality;
-  modelEntities?: ModelEntity[];
   onChange: (value: Quality) => void;
   saveError?: string | null;
 }) {
@@ -72,9 +75,6 @@ export function EntityQualityEditor({
   const aggregateId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
-  const [referenceDraft, setReferenceDraft] = useState<ReferenceDraft | null>(
-    null,
-  );
   const [threshold, setThreshold] = useState<string | null>(null);
   const updateDraft = (patch: Partial<Draft>) =>
     setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -91,57 +91,95 @@ export function EntityQualityEditor({
       while (checks.some((c) => c.id === id))
         id = `${check?.id || "quality_check"}_${n++}`;
     }
+    const stored = check?.definition;
+    const native = stored?.type === "native" ? stored : undefined;
+    const jsonValue =
+      native?.format === "json" && typeof native.value !== "string"
+        ? native.value
+        : {};
     setDraft({
       id,
-      execution: check?.execution || "enforcement",
-      severity: check?.severity || "error",
-      description: check?.description || "",
-      expression: check?.expression || "",
-      definition: check ? ("function" in check ? "native" : "sql") : definition,
-      function: check?.function || "",
-      arguments: JSON.stringify(check?.arguments ?? {}, null, 2),
+      execution: check?.execution ?? "enforcement",
+      severity: check?.severity ?? "error",
+      enabled: check?.enabled ?? true,
+      onViolation: check?.onViolation ?? "default",
+      description: check?.description ?? "",
+      expression: stored?.type === "sql" ? stored.expression : "",
+      dialect: stored?.type === "sql" ? (stored.dialect ?? "") : "",
+      definition: stored?.type ?? definition,
+      format: native?.format ?? "json",
+      yaml: native?.format === "yaml" ? String(native.value) : "",
+      text: native?.format === "text" ? String(native.value) : "",
+      json: JSON.stringify(jsonValue, null, 2),
+      root: Array.isArray(jsonValue) ? "array" : "object",
       argumentMode: "fields",
-      argumentRows: argumentEntries(check?.arguments ?? {}),
-      aggregate: check?.sql !== undefined,
-      sql: check?.sql || "",
-      onEmpty: check?.onEmpty || "evaluate",
+      argumentRows: argumentEntries(jsonValue),
+      aggregate: check?.input !== undefined,
+      sql: check?.input?.query ?? "",
+      onEmpty: check?.input?.onEmpty ?? "evaluate",
     });
   };
   useImperativeHandle(ref, () => ({
     addSqlCheck: () => open(null),
     addNativeCheck: () => open(null, false, "native"),
   }));
-  let parsedArguments: Record<string, unknown> = {};
-  let argumentsError: string | null = null;
-  let argumentFieldsError: string | null = null;
-  let argumentsJson = draft?.arguments ?? "{}";
-  if (draft?.definition === "native") {
+  let parsedJson: ReturnType<typeof parseQualityJson> = {};
+  let jsonError: string | null = null;
+  let fieldsError = false;
+  let jsonText = draft?.json ?? "{}";
+  if (draft?.definition === "native" && draft.format === "json") {
     try {
       if (draft.argumentMode === "fields") {
         try {
-          argumentsJson = argumentEntriesJson(draft.argumentRows);
+          jsonText = argumentEntriesJson(
+            draft.argumentRows,
+            draft.root === "array",
+          );
         } catch (error) {
-          argumentFieldsError =
-            error instanceof Error ? error.message : "Invalid arguments.";
+          fieldsError = true;
           throw error;
         }
       }
-      parsedArguments = parseQualityArguments(argumentsJson);
+      parsedJson = parseQualityJson(jsonText);
     } catch (error) {
-      argumentsError =
-        error instanceof Error ? error.message : "Invalid arguments.";
+      jsonError =
+        error instanceof Error ? error.message : "Invalid native JSON.";
     }
   }
   const candidate: QualityCheck | null = draft
     ? {
         id: draft.id.trim(),
         execution: draft.execution,
-        severity: draft.severity,
-        ...(draft.definition === "native"
-          ? { function: draft.function, arguments: parsedArguments }
-          : { expression: draft.expression }),
+        ...(draft.enabled ? {} : { enabled: false }),
+        ...(draft.severity !== "error" ? { severity: draft.severity } : {}),
+        ...(draft.execution === "enforcement" && draft.onViolation !== "default"
+          ? { onViolation: draft.onViolation }
+          : {}),
         ...(draft.description ? { description: draft.description } : {}),
-        ...(draft.aggregate ? { sql: draft.sql, onEmpty: draft.onEmpty } : {}),
+        definition:
+          draft.definition === "native"
+            ? {
+                type: "native",
+                format: draft.format,
+                value:
+                  draft.format === "json" ? parsedJson : draft[draft.format],
+              }
+            : {
+                type: "sql",
+                expression: draft.expression,
+                ...(draft.dialect.trim() ? { dialect: draft.dialect } : {}),
+              },
+        ...(draft.execution === "monitoring" && draft.aggregate
+          ? {
+              input: {
+                type: "sql",
+                query: draft.sql,
+                ...(draft.onEmpty !== "evaluate"
+                  ? { onEmpty: draft.onEmpty }
+                  : {}),
+              },
+            }
+          : {}),
       }
     : null;
   const nextChecks = candidate
@@ -152,42 +190,13 @@ export function EntityQualityEditor({
   const errors = candidate
     ? qualityErrors({ ...quality, checks: nextChecks })
     : [];
-  if (argumentsError) errors.push(argumentsError);
+  if (jsonError) errors.unshift(jsonError);
   const thresholdText = threshold ?? String(quality?.maxFailureRatePct ?? "");
   const thresholdValid =
     thresholdText === "" ||
     (Number.isFinite(Number(thresholdText)) &&
       Number(thresholdText) >= 0 &&
       Number(thresholdText) <= 100);
-  const references = quality?.references || {};
-  const nextReferences = { ...references };
-  if (referenceDraft) {
-    if (referenceDraft.original !== null)
-      delete nextReferences[referenceDraft.original];
-    nextReferences[referenceDraft.alias.trim()] = {
-      entityId: referenceDraft.entityId ? Number(referenceDraft.entityId) : -1,
-    };
-  }
-  const referenceErrors = referenceDraft
-    ? qualityErrors({ ...quality, checks, references: nextReferences })
-    : [];
-  if (
-    referenceDraft &&
-    referenceDraft.original !== referenceDraft.alias.trim() &&
-    referenceDraft.alias.trim() in references
-  )
-    referenceErrors.push("Reference alias must be unique.");
-  const entityOptions = modelEntities
-    .filter((e) => e.content?.id !== undefined)
-    .map((e) => ({
-      value: String(e.content.id),
-      label: `${e.content.name || e.name || e.relPath} (${e.content.id})`,
-    }));
-  const removeReference = (alias: string) => {
-    const next = { ...references };
-    delete next[alias];
-    onChange({ ...quality, checks, references: next });
-  };
   return (
     <section aria-label="Quality configuration" className="quality-workspace">
       {saveError && <p role="alert">{saveError}</p>}
@@ -203,16 +212,22 @@ export function EntityQualityEditor({
                 <div className="source-header-main">
                   <div className="source-eyebrow">
                     <span className="source-kind source-kind--internal">
-                      {check.function !== undefined ? "Native" : "SQL"}
+                      {check.definition.type === "native" ? "Native" : "SQL"}
                     </span>
                     <span>
                       {check.execution === "enforcement"
                         ? "Enforcement"
-                        : check.sql !== undefined
+                        : check.input !== undefined
                           ? "Aggregate monitoring"
                           : "Row monitoring"}
                       {" · "}
-                      {check.severity === "warning" ? "Warning" : "Error"}
+                      {check.severity === "warning"
+                        ? "Warning"
+                        : check.severity === "info"
+                          ? "Info"
+                          : "Error"}
+                      {" · "}
+                      {check.enabled === false ? "Disabled" : "Enabled"}
                     </span>
                   </div>
                   <h3 className="section-title source-title">{check.id}</h3>
@@ -259,8 +274,7 @@ export function EntityQualityEditor({
           <ShieldCheck size={24} />
           <h4>No quality checks configured</h4>
           <p>
-            Add a SQL expression or a native function to check this entity's
-            data.
+            Add a SQL expression or a native check to check this entity's data.
           </p>
         </div>
       )}
@@ -295,69 +309,6 @@ export function EntityQualityEditor({
           {!thresholdValid && (
             <p role="alert" className="quality-error">
               Enter a percentage between 0 and 100.
-            </p>
-          )}
-        </section>
-        <section className="quality-setting quality-references">
-          <div className="quality-section-heading">
-            <div>
-              <h4>
-                SQL references{" "}
-                <span className="quality-count">
-                  {Object.keys(references).length}
-                </span>
-              </h4>
-              <p>Model entities available in aggregate queries.</p>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                setReferenceDraft({ original: null, alias: "", entityId: "" })
-              }
-            >
-              <Plus size={14} />
-              Add reference
-            </Button>
-          </div>
-          {Object.entries(references).map(([alias, binding]) => (
-            <div className="quality-reference-row" key={alias}>
-              <div>
-                <code>{`{references.${alias}}`}</code>
-                <span>
-                  {entityOptions.find(
-                    (o) => o.value === String(binding.entityId),
-                  )?.label || `Entity ${binding.entityId}`}
-                </span>
-              </div>
-              <div className="quality-row-actions">
-                <IconBtn
-                  title={`Edit reference ${alias}`}
-                  aria-label={`Edit reference ${alias}`}
-                  onClick={() =>
-                    setReferenceDraft({
-                      original: alias,
-                      alias,
-                      entityId: String(binding.entityId),
-                    })
-                  }
-                >
-                  <Pencil size={14} />
-                </IconBtn>
-                <IconBtn
-                  title={`Delete reference ${alias}`}
-                  aria-label={`Delete reference ${alias}`}
-                  onClick={() => removeReference(alias)}
-                >
-                  <Trash2 size={14} />
-                </IconBtn>
-              </div>
-            </div>
-          ))}
-          {!Object.keys(references).length && (
-            <p className="quality-muted">
-              No references configured. Queries can still use{" "}
-              <code>{"{target}"}</code>.
             </p>
           )}
         </section>
@@ -432,6 +383,7 @@ export function EntityQualityEditor({
                     options={[
                       { value: "error", label: "Error" },
                       { value: "warning", label: "Warning" },
+                      { value: "info", label: "Info" },
                     ]}
                     onChange={(severity) =>
                       updateDraft({ severity: severity as Draft["severity"] })
@@ -445,7 +397,7 @@ export function EntityQualityEditor({
                     value={draft.definition}
                     options={[
                       { value: "sql", label: "SQL expression" },
-                      { value: "native", label: "Native function" },
+                      { value: "native", label: "Native" },
                     ]}
                     onChange={(definition) =>
                       updateDraft({
@@ -454,24 +406,77 @@ export function EntityQualityEditor({
                     }
                   />
                 </label>
-                {draft.definition === "native" && (
+                {draft.definition === "native" ? (
                   <label>
-                    Function
+                    Format
+                    <FormSelect
+                      aria-label="Native format"
+                      value={draft.format}
+                      options={[
+                        { value: "json", label: "JSON" },
+                        { value: "yaml", label: "YAML" },
+                        { value: "text", label: "Text" },
+                      ]}
+                      onChange={(format) =>
+                        updateDraft({
+                          format: format as NativeDefinition["format"],
+                        })
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label>
+                    <span>
+                      SQL dialect{" "}
+                      <span className="quality-optional">Optional</span>
+                    </span>
                     <Input
-                      aria-label="Function"
-                      value={draft.function}
-                      className="font-mono"
-                      placeholder="e.g. is_unique"
-                      onChange={(e) =>
-                        updateDraft({ function: e.target.value })
+                      aria-label="SQL dialect"
+                      value={draft.dialect}
+                      onChange={(event) =>
+                        updateDraft({ dialect: event.target.value })
                       }
                     />
                   </label>
                 )}
+                {draft.execution === "enforcement" && (
+                  <label>
+                    On violation
+                    <FormSelect
+                      aria-label="On violation"
+                      value={draft.onViolation}
+                      options={[
+                        {
+                          value: "default",
+                          label:
+                            draft.severity === "error"
+                              ? "Default: Quarantine"
+                              : "Default: Keep",
+                        },
+                        ...violationOptions,
+                      ]}
+                      onChange={(onViolation) =>
+                        updateDraft({
+                          onViolation: onViolation as Draft["onViolation"],
+                        })
+                      }
+                    />
+                  </label>
+                )}
+                <label className="quality-aggregate-toggle quality-enabled-toggle">
+                  <Checkbox
+                    aria-label="Enabled"
+                    checked={draft.enabled}
+                    onCheckedChange={(enabled) =>
+                      updateDraft({ enabled: enabled === true })
+                    }
+                  />
+                  Enabled
+                </label>
               </div>
               <p className="quality-field-help quality-execution-help">
                 {draft.execution === "enforcement"
-                  ? "Checks prepared input before writing. Error rows go to quarantine; warnings remain valid."
+                  ? "Checks prepared input before writing. Errors count toward the quality gate."
                   : "Checks the written target and records metrics without changing target rows."}
                 {draft.aggregate &&
                   " Disable aggregation before selecting enforcement."}
@@ -498,41 +503,53 @@ export function EntityQualityEditor({
                     <code>COALESCE(Amount &gt;= 0, FALSE)</code>.
                   </span>
                 </label>
+              ) : draft.format === "json" ? (
+                <QualityJsonEditor
+                  root={draft.root}
+                  onRootChange={(root) => updateDraft({ root })}
+                  entries={draft.argumentRows}
+                  onEntriesChange={(argumentRows) =>
+                    updateDraft({ argumentRows })
+                  }
+                  json={draft.json}
+                  onJsonChange={(json) => updateDraft({ json })}
+                  mode={draft.argumentMode}
+                  canSwitch={
+                    draft.argumentMode === "fields" ? !fieldsError : !jsonError
+                  }
+                  onModeChange={(mode) => {
+                    if (mode === "json")
+                      updateDraft({
+                        argumentMode: mode,
+                        json: jsonError
+                          ? jsonText
+                          : JSON.stringify(parsedJson, null, 2),
+                      });
+                    else if (!jsonError)
+                      updateDraft({
+                        argumentMode: mode,
+                        root: Array.isArray(parsedJson) ? "array" : "object",
+                        argumentRows: argumentEntries(parsedJson),
+                      });
+                  }}
+                />
               ) : (
-                <>
-                  <p className="quality-field-help">
-                    Use the exact DQX function name. Function names and
-                    arguments are validated when the check runs.
-                  </p>
-                  <QualityArgumentsEditor
-                    entries={draft.argumentRows}
-                    onEntriesChange={(argumentRows) =>
-                      updateDraft({ argumentRows })
+                <label className="quality-definition-input">
+                  {draft.format === "yaml" ? "Native YAML" : "Native text"}
+                  <Textarea
+                    aria-label={draft.format === "yaml" ? "Native YAML" : "Native text"}
+                    spellCheck={false}
+                    className="quality-json-editor font-mono"
+                    value={draft[draft.format]}
+                    onChange={(event) =>
+                      updateDraft(
+                        draft.format === "yaml"
+                          ? { yaml: event.target.value }
+                          : { text: event.target.value },
+                      )
                     }
-                    json={draft.arguments}
-                    onJsonChange={(value) => updateDraft({ arguments: value })}
-                    mode={draft.argumentMode}
-                    canSwitch={
-                      draft.argumentMode === "fields"
-                        ? !argumentFieldsError
-                        : !argumentsError
-                    }
-                    onModeChange={(mode) => {
-                      if (mode === "json")
-                        updateDraft({
-                          argumentMode: mode,
-                          arguments: argumentsError
-                            ? argumentsJson
-                            : JSON.stringify(parsedArguments, null, 2),
-                        });
-                      else if (!argumentsError)
-                        updateDraft({
-                          argumentMode: mode,
-                          argumentRows: argumentEntries(parsedArguments),
-                        });
-                    }}
                   />
-                </>
+                </label>
               )}
               {draft.execution === "monitoring" && (
                 <section
@@ -570,7 +587,7 @@ export function EntityQualityEditor({
                         <span className="quality-field-help">
                           Return one row with <code>checked_rows</code> and{" "}
                           <code>measured_value</code>. Use{" "}
-                          <code>{"{target}"}</code> or a declared SQL reference.
+                          <code>{"{target}"}</code> for the current target.
                         </span>
                       </label>
                       <label>
@@ -626,75 +643,6 @@ export function EntityQualityEditor({
               }}
             >
               Save check
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={referenceDraft !== null}
-        onOpenChange={(open) => {
-          if (!open) setReferenceDraft(null);
-        }}
-      >
-        <DialogContent data-explicit-autosave="true">
-          <DialogHeader>
-            <DialogTitle>
-              {referenceDraft?.original === null
-                ? "Add reference"
-                : "Edit reference"}
-            </DialogTitle>
-            <DialogDescription>
-              Select a model entity and a unique SQL reference alias.
-            </DialogDescription>
-          </DialogHeader>
-          {referenceDraft && (
-            <>
-              <label className="grid gap-1.5 text-foreground text-sm font-normal">
-                Reference alias
-                <Input
-                  value={referenceDraft.alias}
-                  onChange={(e) =>
-                    setReferenceDraft({
-                      ...referenceDraft,
-                      alias: e.target.value,
-                    })
-                  }
-                />
-              </label>
-              <label className="grid gap-1.5 text-foreground text-sm font-normal">
-                Reference entity
-                <FormSelect
-                  value={referenceDraft.entityId}
-                  options={[
-                    { value: "", label: "Select entity" },
-                    ...entityOptions,
-                  ]}
-                  onChange={(entityId) =>
-                    setReferenceDraft({ ...referenceDraft, entityId })
-                  }
-                />
-              </label>
-              {referenceErrors.map((e, i) => (
-                <p role="alert" key={i}>
-                  {e}
-                </p>
-              ))}
-            </>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setReferenceDraft(null)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!referenceDraft || referenceErrors.length > 0}
-              onClick={() => {
-                if (referenceDraft && !referenceErrors.length) {
-                  onChange({ ...quality, checks, references: nextReferences });
-                  setReferenceDraft(null);
-                }
-              }}
-            >
-              Save reference
             </Button>
           </DialogFooter>
         </DialogContent>

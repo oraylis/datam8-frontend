@@ -98,7 +98,7 @@ function ArgumentRows({
                   <span className="quality-argument-index">{index + 1}</span>
                 ) : (
                   <Input
-                    aria-label={`Name of ${parent ? `${parent} field` : "argument"} ${index + 1}`}
+                    aria-label={`Name of ${parent ? `${parent} field` : "field"} ${index + 1}`}
                     aria-invalid={duplicate}
                     value={entry.name}
                     onChange={(event) =>
@@ -224,16 +224,20 @@ function ArgumentRows({
       >
         <Plus size={14} />
         {array
-          ? `Add item to ${parent}`
+          ? parent
+            ? `Add item to ${parent}`
+            : "Add item"
           : parent
             ? `Add field to ${parent}`
-            : "Add argument"}
+            : "Add field"}
       </Button>
     </div>
   );
 }
 
-export function QualityArgumentsEditor({
+export function QualityJsonEditor({
+  root,
+  onRootChange,
   entries,
   onEntriesChange,
   json,
@@ -242,6 +246,8 @@ export function QualityArgumentsEditor({
   onModeChange,
   canSwitch,
 }: {
+  root: "object" | "array";
+  onRootChange: (root: "object" | "array") => void;
   entries: ArgumentEntry[];
   onEntriesChange: (entries: ArgumentEntry[]) => void;
   json: string;
@@ -251,20 +257,19 @@ export function QualityArgumentsEditor({
   canSwitch: boolean;
 }) {
   return (
-    <section className="quality-arguments" aria-label="Function arguments">
+    <section
+      className="quality-arguments"
+      aria-label="Native JSON configuration"
+    >
       <div className="quality-section-heading">
         <div>
-          <h3>Arguments</h3>
-          <p>Named values passed to the function.</p>
+          <h3>Configuration</h3>
         </div>
         <Tabs
           value={mode}
           onValueChange={(next) => onModeChange(next as "fields" | "json")}
         >
-          <TabsList
-            aria-label="Argument editor view"
-            className="quality-view-tabs"
-          >
+          <TabsList aria-label="JSON editor view" className="quality-view-tabs">
             <TabsTrigger
               value="fields"
               disabled={mode !== "fields" && !canSwitch}
@@ -279,27 +284,43 @@ export function QualityArgumentsEditor({
       </div>
       {mode === "json" ? (
         <Textarea
-          aria-label="Arguments (JSON object)"
+          aria-label="Native JSON"
           spellCheck={false}
           className="quality-json-editor font-mono"
           value={json}
           onChange={(event) => onJsonChange(event.target.value)}
         />
       ) : (
-        <div className="quality-argument-table">
-          <div className="quality-argument-head">
-            <span>Name</span>
-            <span>Type</span>
-            <span>Value</span>
-            <span />
+        <>
+          <div className="quality-json-root">
+            <FormSelect
+              aria-label="JSON root type"
+              value={root}
+              disabled={entries.length > 0}
+              options={[
+                { value: "object", label: "Object" },
+                { value: "array", label: "Array" },
+              ]}
+              onChange={(value) => onRootChange(value as "object" | "array")}
+            />
           </div>
-          {!entries.length && (
-            <p className="quality-empty-arguments">
-              This function has no arguments yet. Add only the values it needs.
-            </p>
-          )}
-          <ArgumentRows entries={entries} onChange={onEntriesChange} />
-        </div>
+          <div className="quality-argument-table">
+            <div className="quality-argument-head">
+              <span>{root === "array" ? "Item" : "Name"}</span>
+              <span>Type</span>
+              <span>Value</span>
+              <span />
+            </div>
+            {!entries.length && (
+              <p className="quality-empty-arguments">This {root} is empty.</p>
+            )}
+            <ArgumentRows
+              entries={entries}
+              onChange={onEntriesChange}
+              array={root === "array"}
+            />
+          </div>
+        </>
       )}
     </section>
   );

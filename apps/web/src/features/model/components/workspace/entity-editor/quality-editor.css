@@ -44,20 +44,7 @@
   line-height: 1.6;
   color: hsl(var(--ui-muted-foreground));
 }
-.quality-count {
-  margin-left: 6px;
-  color: hsl(var(--ui-muted-foreground));
-  font-weight: 400;
-}
-.quality-row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 1px;
-}
 .quality-settings {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: 28px;
   padding-top: 8px;
 }
 .quality-setting {
@@ -71,23 +58,14 @@
   max-width: 220px;
   font-size: 12px;
 }
-.quality-reference-row {
+.quality-json-root {
+  margin-top: 12px;
+  max-width: 150px;
+}
+.quality-rule-fields > .quality-enabled-toggle {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 0;
-  border-bottom: 1px solid hsl(var(--ui-border));
-  font-size: 12px;
-}
-.quality-reference-row > div:first-child {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.quality-reference-row span,
-.quality-muted {
-  color: hsl(var(--ui-muted-foreground));
+  align-self: end;
+  min-height: 36px;
 }
 .quality-empty {
   display: grid;
@@ -350,12 +328,6 @@
 .quality-error {
   color: hsl(var(--ui-destructive));
   font-size: 12px;
-}
-@media (max-width: 760px) {
-  .quality-settings {
-    grid-template-columns: 1fr;
-    gap: 20px;
-  }
 }
 @media (max-width: 600px) {
   .quality-rule-dialog.codex-dialog {

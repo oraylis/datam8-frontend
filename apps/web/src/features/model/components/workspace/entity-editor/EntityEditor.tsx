@@ -407,7 +407,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
         return next;
       });
       if (quality?.checks.length) {
-        setQualityRenameWarning(`Attribute ${oldName} was renamed to ${newName}. Review quality SQL expressions and update column references manually.`);
+        setQualityRenameWarning(`Attribute ${oldName} was renamed to ${newName}. Review quality definitions and SQL inputs for column references.`);
       }
       setPendingFocusName(newName);
       return null;
@@ -707,7 +707,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
                         SQL expression
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => qualityEditorRef.current?.addNativeCheck()}>
-                        Native function
+                        Native
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -903,7 +903,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
                   onDeleteRelationship={() => persistAfterStateFlush("delete-item")}
                 />
               )}
-              {entitySection === "quality" && <EntityQualityEditor ref={qualityEditorRef} modelEntities={modelEntities} quality={quality} saveError={saveError} onChange={(value) => {
+              {entitySection === "quality" && <EntityQualityEditor ref={qualityEditorRef} quality={quality} saveError={saveError} onChange={(value) => {
                 setQuality(value); markEntityDirty(); persistAfterStateFlush("dropdown-change");
               }} />}
               {entitySection === "attributes" && saveError && <p role="alert">{saveError}</p>}

@@ -365,17 +365,8 @@ export interface DataModule {
 // ---- quality.json ----
 
 export interface Quality {
-  /**
-   * Fail after valid target and metric writes when the distinct error-row percentage strictly exceeds this value. Omit to disable the gate.
-   */
   maxFailureRatePct?: number;
   checks: QualityCheck[];
-  /**
-   * Named active model entities, used in monitoring SQL as {references.alias}.
-   */
-  references?: {
-    [k: string]: QualityReference;
-  };
 }
 /**
  * This interface was referenced by `Quality`'s JSON-Schema
@@ -384,42 +375,48 @@ export interface Quality {
 
 export interface QualityCheck {
   id: string;
-  execution: "enforcement" | "monitoring";
-  /**
-   * Boolean SQL expression passed unchanged to the target engine. Define NULL handling explicitly, for example COALESCE(Amount >= 0, FALSE).
-   */
-  expression?: string;
-  /**
-   * Native function name passed unchanged to the target engine. Mutually exclusive with expression; function availability is validated by the runtime.
-   */
-  function?: string;
-  /**
-   * Opaque native function arguments, including nested JSON values. Only with function; omitted arguments execute as an empty object.
-   */
-  arguments?: {
-    [k: string]: unknown;
-  };
-  /**
-   * Defaults to error when omitted.
-   */
-  severity?: "error" | "warning";
   description?: string;
-  /**
-   * Monitoring-only query returning exactly one row with checked_rows and measured_value. Uses {target} and declared {references.alias} relations.
-   */
-  sql?: string;
-  /**
-   * Only with sql. Defaults to evaluate; no_data reports NO_DATA when checked_rows is zero after result validation.
-   */
-  onEmpty?: "evaluate" | "no_data";
+  enabled?: boolean;
+  execution: "enforcement" | "monitoring";
+  severity?: "error" | "warning" | "info";
+  onViolation?: "quarantine" | "keep" | "drop" | "fail";
+  definition: SqlDefinition | NativeDefinition;
+  input?: SqlInput;
 }
 /**
  * This interface was referenced by `Quality`'s JSON-Schema
- * via the `definition` "QualityReference".
+ * via the `definition` "SqlDefinition".
  */
 
-export interface QualityReference {
-  entityId: number;
+export interface SqlDefinition {
+  type: "sql";
+  expression: string;
+  dialect?: string;
+}
+/**
+ * This interface was referenced by `Quality`'s JSON-Schema
+ * via the `definition` "NativeDefinition".
+ */
+
+export interface NativeDefinition {
+  type: "native";
+  format: "json" | "yaml" | "text";
+  value:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string;
+}
+/**
+ * This interface was referenced by `Quality`'s JSON-Schema
+ * via the `definition` "SqlInput".
+ */
+
+export interface SqlInput {
+  type: "sql";
+  query: string;
+  onEmpty?: "evaluate" | "no_data";
 }
 
 // ---- model.json ----
@@ -554,7 +551,7 @@ export interface ModelRelationship {
   attributes: [ModelAttributeMapping, ...ModelAttributeMapping[]];
 }
 /**
- * Declarative SQL or native function quality checks. Solutions configure their target runtime and table bindings.
+ * Declarative quality checks. The generation target selects the execution adapter.
  */
 
 export interface Locator {

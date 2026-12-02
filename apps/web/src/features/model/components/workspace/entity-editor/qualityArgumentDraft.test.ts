@@ -5,7 +5,7 @@ import {
   changeArgumentType,
   newArgument,
 } from "./qualityArgumentDraft";
-import { parseQualityArguments } from "./quality";
+import { parseQualityJson } from "./quality";
 
 describe("structured quality arguments", () => {
   it("preserves nested JSON types, arbitrary keys and empty containers", () => {
@@ -13,7 +13,7 @@ describe("structured quality arguments", () => {
       '{"column":"Amount","limit":0.95,"allow_nulls":false,"items":[null,true,0,"text",{"nested":[]}],"empty":{},"__proto__":{"value":1},"": "empty key"}',
     );
     const entries = argumentEntries(value);
-    expect(parseQualityArguments(argumentEntriesJson(entries))).toEqual(value);
+    expect(parseQualityJson(argumentEntriesJson(entries))).toEqual(value);
     expect(argumentEntriesJson(entries)).not.toContain('"id":');
   });
   it("keeps incomplete numeric text local and refuses duplicate object keys", () => {
@@ -22,7 +22,7 @@ describe("structured quality arguments", () => {
     expect(() => argumentEntriesJson(entries)).toThrow("valid number");
     entries[0].value = "9007199254740993";
     expect(argumentEntriesJson(entries)).toContain("9007199254740993");
-    expect(() => parseQualityArguments(argumentEntriesJson(entries))).toThrow(
+    expect(() => parseQualityJson(argumentEntriesJson(entries))).toThrow(
       "loss of precision",
     );
     expect(() =>
@@ -40,7 +40,7 @@ describe("structured quality arguments", () => {
   it("keeps list order and permits identical values and unnamed list items", () => {
     const entries = argumentEntries({ columns: ["A", "A", "B"] });
     entries[0].children.reverse();
-    expect(parseQualityArguments(argumentEntriesJson(entries))).toEqual({
+    expect(parseQualityJson(argumentEntriesJson(entries))).toEqual({
       columns: ["B", "A", "A"],
     });
   });

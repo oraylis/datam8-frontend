@@ -117,12 +117,7 @@ test.afterAll(async () => {
   if (root?.startsWith(path.join(tmpdir(), "datam8-quality-ui-")))
     rmSync(root, { recursive: true, force: true });
 });
-test("native definitions preserve JSON through editing, autosave and real generation", async ({
-  page,
-}) => {
-  const readQuality = () =>
-    JSON.parse(readFileSync(path.join(root, "model/Raw/Customer.json"), "utf8"))
-      .quality;
+async function openQuality(page: Page) {
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (
@@ -131,11 +126,16 @@ test("native definitions preserve JSON through editing, autosave and real genera
       )
     )
       return route.continue();
-    const response = await route.fetch({
-      url: `${base}${url.pathname}${url.search}`,
+    await route.fulfill({
+      response: await route.fetch({
+        url: `${base}${url.pathname}${url.search}`,
+      }),
     });
-    await route.fulfill({ response });
   });
+  await loadQuality(page);
+}
+
+async function loadQuality(page: Page) {
   await page.goto("/");
   await page
     .getByPlaceholder("Absolute path to .dm8s")
@@ -144,276 +144,35 @@ test("native definitions preserve JSON through editing, autosave and real genera
   await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
   await page.getByText("Customer", { exact: true }).first().dblclick();
   await page.getByRole("button", { name: "Quality", exact: true }).click();
-  // Tests share this disposable solution when Playwright runs a single worker.
-  const before = readQuality()?.checks?.length ?? 0;
+}
+
+const readQuality = () =>
+  JSON.parse(readFileSync(path.join(root, "model/Raw/Customer.json"), "utf8"))
+    .quality;
+const readCheck = (id: string) =>
+  readQuality()?.checks?.find((rule: { id: string }) => rule.id === id);
+const dialogNamed = (page: Page, name: string) =>
+  page.getByRole("dialog", { name, exact: true });
+
+async function addCheck(page: Page, type: "Native" | "SQL expression") {
   await page
     .getByRole("button", { name: "Add quality check", exact: true })
     .click();
-  await page
-    .getByRole("menuitem", { name: "Native function", exact: true })
-    .click();
-  let dialog = page.getByRole("dialog", {
-    name: "Add quality check",
-    exact: true,
-  });
-  await dialog.getByLabel("Check ID").fill("native_roundtrip");
-  await selectOption(page, dialog, "Definition", "Native function");
-  await dialog
-    .getByLabel("Function", { exact: true })
-    .fill("future_dqx_function");
-  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
-  const argumentsValue = {
-    columns: ["Id"],
-    nulls_distinct: false,
-    nested: [
-      null,
-      2.5,
-      "text",
-      { enabled: true, limit: Number.MAX_SAFE_INTEGER },
-    ],
-  };
-  for (const invalid of [
-    "{",
-    "[]",
-    "null",
-    "3",
-    '{"limit":9007199254740993}',
-    '{"nested":[{"limit":1e400}]}',
-    '{"limit":1e-400}',
-    '{"limit":1.0000000000000001}',
-  ]) {
-    await dialog.getByLabel("Arguments (JSON object)").fill(invalid);
-    await expect(
-      dialog.getByRole("button", { name: "Save check", exact: true }),
-    ).toBeDisabled();
-    if (invalid.startsWith('{"'))
-      await expect(dialog.getByRole("alert")).toContainText(
-        "loss of precision",
-      );
-  }
-  expect(readQuality()?.checks?.length ?? 0).toBe(before);
-  await dialog
-    .getByLabel("Arguments (JSON object)")
-    .fill(JSON.stringify(argumentsValue, null, 2));
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(
-      () =>
-        readQuality()?.checks?.find(
-          (c: { id: string }) => c.id === "native_roundtrip",
-        )?.arguments,
-    )
-    .toEqual(argumentsValue);
-  expect(
-    readQuality().checks.find(
-      (c: { id: string }) => c.id === "native_roundtrip",
-    ),
-  ).not.toHaveProperty("expression");
+  await page.getByRole("menuitem", { name: type, exact: true }).click();
+  return dialogNamed(page, "Add quality check");
+}
 
-  await expectCompactCards(page);
-  const nativeCard = page.getByRole("article", {
-    name: "native_roundtrip",
-    exact: true,
-  });
-  await expect(nativeCard).toContainText("Native");
-  await expect(nativeCard).not.toContainText("future_dqx_function");
-  await expect(nativeCard).not.toContainText("nulls_distinct");
-  await page.screenshot({
-    path: path.join(
-      process.env.DATAM8_QUALITY_SCREENSHOT_DIR || tmpdir(),
-      "datam8-quality-cards.png",
-    ),
-    fullPage: true,
-  });
-  await page
-    .getByRole("button", { name: "Edit native_roundtrip", exact: true })
-    .click();
-  dialog = page.getByRole("dialog", {
-    name: "Edit quality check",
-    exact: true,
-  });
-  await expect(
-    dialog.getByRole("tab", { name: "Fields", exact: true }),
-  ).toHaveAttribute("data-state", "active");
-  await expect(
-    dialog.getByLabel("Value for columns[0]", { exact: true }),
-  ).toHaveValue("Id");
-  await page.screenshot({
-    path: path.join(
-      process.env.DATAM8_QUALITY_SCREENSHOT_DIR || tmpdir(),
-      "datam8-quality-native-dialog.png",
-    ),
-    fullPage: true,
-  });
-  await dialog
-    .getByRole("button", { name: "Add item to columns", exact: true })
-    .click();
-  await dialog
-    .getByLabel("Value for columns[1]", { exact: true })
-    .fill("Email");
-  await dialog
-    .getByRole("button", { name: "Move columns[1] up", exact: true })
-    .click();
-  await expect(
-    dialog.getByLabel("Value for columns[0]", { exact: true }),
-  ).toHaveValue("Email");
-  await dialog
-    .getByRole("checkbox", { name: "Value for nulls_distinct", exact: true })
-    .check();
-  await dialog
-    .getByRole("button", { name: "Add argument", exact: true })
-    .click();
-  await dialog.getByLabel("Name of argument 4", { exact: true }).fill("limit");
-  await dialog
-    .getByRole("combobox", { name: "Type for limit", exact: true })
-    .click();
-  await page.getByRole("option", { name: "Number", exact: true }).click();
-  await dialog.getByLabel("Value for limit", { exact: true }).fill("1e400");
-  await expect(
-    dialog.getByRole("button", { name: "Save check", exact: true }),
-  ).toBeDisabled();
-  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
-  await expect(dialog.getByLabel("Arguments (JSON object)")).toHaveValue(
-    /1e400/,
-  );
-  await expect(
-    dialog.getByRole("tab", { name: "Fields", exact: true }),
-  ).toBeDisabled();
-  const structuredValue = {
-    ...argumentsValue,
-    columns: ["Email", "Id"],
-    nulls_distinct: true,
-    limit: 2.5,
-  };
-  await dialog
-    .getByLabel("Arguments (JSON object)")
-    .fill(JSON.stringify(structuredValue));
-  await dialog.getByRole("tab", { name: "Fields", exact: true }).click();
-  await expect(
-    dialog.getByLabel("Value for limit", { exact: true }),
-  ).toHaveValue("2.5");
-  await dialog
-    .getByLabel("Name of argument 4", { exact: true })
-    .fill("columns");
-  await expect(
-    dialog.getByRole("button", { name: "Save check", exact: true }),
-  ).toBeDisabled();
-  await expect(dialog.getByRole("alert")).toContainText("unique");
-  await dialog.getByLabel("Name of argument 4", { exact: true }).fill("limit");
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(
-      () =>
-        readQuality().checks.find(
-          (c: { id: string }) => c.id === "native_roundtrip",
-        )?.arguments,
-    )
-    .toEqual(structuredValue);
-  await page
-    .getByRole("button", { name: "Edit native_roundtrip", exact: true })
-    .click();
-  dialog = page.getByRole("dialog", {
-    name: "Edit quality check",
-    exact: true,
-  });
-  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
-  expect(
-    JSON.parse(await dialog.getByLabel("Arguments (JSON object)").inputValue()),
-  ).toEqual(structuredValue);
-  await selectOption(page, dialog, "Definition", "SQL expression");
-  await dialog
-    .getByLabel("SQL Expression", { exact: true })
-    .fill("Id IS NOT NULL");
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(
-      () =>
-        readQuality().checks.find(
-          (c: { id: string }) => c.id === "native_roundtrip",
-        )?.expression,
-    )
-    .toBe("Id IS NOT NULL");
-  const sql = readQuality().checks.find(
-    (c: { id: string }) => c.id === "native_roundtrip",
-  );
-  expect(sql).not.toHaveProperty("function");
-  expect(sql).not.toHaveProperty("arguments");
+async function editCheck(page: Page, id: string) {
+  await page.getByRole("button", { name: `Edit ${id}`, exact: true }).click();
+  return dialogNamed(page, "Edit quality check");
+}
 
-  for (const aggregate of [false, true]) {
-    await page
-      .getByRole("button", { name: "Edit native_roundtrip", exact: true })
-      .click();
-    dialog = page.getByRole("dialog", {
-      name: "Edit quality check",
-      exact: true,
-    });
-    await selectOption(page, dialog, "Definition", "Native function");
-    await dialog
-      .getByLabel("Function", { exact: true })
-      .fill("is_not_less_than");
-    await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
-    await dialog.getByLabel("Arguments (JSON object)").fill(
-      JSON.stringify({
-        column: aggregate ? "measured_value" : "Id",
-        limit: 0,
-        allow_nulls: false,
-      }),
-    );
-    await selectOption(page, dialog, "Execution", "Monitoring");
-    if (aggregate) {
-      await dialog
-        .getByRole("checkbox", { name: "Aggregated check with SQL" })
-        .check();
-      await dialog
-        .getByLabel("SQL Query", { exact: true })
-        .fill(
-          "SELECT COUNT(*) AS checked_rows, COUNT(Id) AS measured_value FROM {target}",
-        );
-      await dialog.getByRole("combobox", { name: "On empty input" }).click();
-      await page
-        .getByRole("option", { name: "Report NO_DATA", exact: true })
-        .click();
-    }
-    await dialog
-      .getByRole("button", { name: "Save check", exact: true })
-      .click();
-    await expect
-      .poll(
-        () =>
-          readQuality().checks.find(
-            (c: { id: string }) => c.id === "native_roundtrip",
-          )?.arguments?.column,
-      )
-      .toBe(aggregate ? "measured_value" : "Id");
-  }
-  await page
-    .getByRole("button", { name: "Duplicate native_roundtrip", exact: true })
-    .click();
-  dialog = page.getByRole("dialog", { name: "Add quality check", exact: true });
-  await expect(
-    dialog.getByRole("combobox", { name: "Definition", exact: true }),
-  ).toHaveText("Native function");
-  await expect(dialog.getByLabel("Check ID")).toHaveValue("native_roundtrip_1");
+async function saveCheck(dialog: Locator) {
   await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(() =>
-      readQuality().checks.some(
-        (c: { id: string }) => c.id === "native_roundtrip_1",
-      ),
-    )
-    .toBe(true);
+  await expect(dialog).toBeHidden();
+}
 
-  await page.reload();
-  await page
-    .getByPlaceholder("Absolute path to .dm8s")
-    .fill(path.join(root, "Quality.dm8s"));
-  await page.getByRole("button", { name: "Load", exact: true }).click();
-  await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
-  await page.getByText("Customer", { exact: true }).first().dblclick();
-  await page.getByRole("button", { name: "Quality", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Edit native_roundtrip", exact: true }),
-  ).toBeVisible();
+async function generateAndCompare(page: Page) {
   await page
     .getByRole("button", { name: "Toggle generator", exact: true })
     .click();
@@ -429,81 +188,116 @@ test("native definitions preserve JSON through editing, autosave and real genera
       }
     })
     .toEqual(readQuality());
-  for (const id of ["native_roundtrip", "native_roundtrip_1"]) {
-    await page
-      .getByRole("button", { name: `Delete ${id}`, exact: true })
-      .click();
-    await expect
-      .poll(() => readQuality().checks.some((c: { id: string }) => c.id === id))
-      .toBe(false);
-  }
-});
-test("multiple SQL checks use structured dialogs and real backend generation", async ({
+}
+
+async function deleteCheck(page: Page, id: string) {
+  await page.getByRole("button", { name: `Delete ${id}`, exact: true }).click();
+  await expect.poll(() => readCheck(id)).toBeUndefined();
+}
+
+test("native JSON, YAML and text roundtrip in the detail dialog and backend", async ({
   page,
-  request,
 }) => {
-  const readQuality = () =>
-    JSON.parse(readFileSync(path.join(root, "model/Raw/Customer.json"), "utf8"))
-      .quality;
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (
-      !/^\/(config|solution|model|entities|sources|plugins|version|health)(\/|\?|$)/.test(
-        url.pathname,
-      )
-    )
-      return route.continue();
-    const response = await route.fetch({
-      url: `${base}${url.pathname}${url.search}`,
+  await openQuality(page);
+  let dialog = await addCheck(page, "Native");
+  await dialog.getByLabel("Check ID").fill("native_roundtrip");
+  await selectOption(page, dialog, "Severity", "Info");
+  await expect(
+    dialog.getByRole("combobox", { name: "On violation" }),
+  ).toHaveText("Default: Keep");
+  await selectOption(page, dialog, "On violation", "Drop");
+  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
+  const raw = dialog.getByLabel("Native JSON", { exact: true });
+  for (const invalid of [
+    "{",
+    "null",
+    "3",
+    '{"limit":9007199254740993}',
+    "[1e400]",
+    "[1e-400]",
+    "[1.0000000000000001]",
+  ]) {
+    await raw.fill(invalid);
+    await expect(
+      dialog.getByRole("button", { name: "Save check" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("tab", { name: "Fields" })).toBeDisabled();
+  }
+  const value = [null, 2.5, { data: [true, "secret value"] }];
+  await raw.fill(JSON.stringify(value));
+  await dialog.getByRole("tab", { name: "Fields" }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "JSON root type" }),
+  ).toHaveText("Array");
+  await dialog.getByLabel("Value for [1]", { exact: true }).fill("3.5");
+  await saveCheck(dialog);
+  value[1] = 3.5;
+  await expect
+    .poll(() => readCheck("native_roundtrip"))
+    .toMatchObject({
+      definition: { type: "native", format: "json", value },
+      severity: "info",
+      onViolation: "drop",
     });
-    await route.fulfill({ response });
-  });
-  await page.goto("/");
-  await page
-    .getByPlaceholder("Absolute path to .dm8s")
-    .fill(path.join(root, "Quality.dm8s"));
-  await page.getByRole("button", { name: "Load", exact: true }).click();
-  await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
-  await page.getByText("Customer", { exact: true }).first().dblclick();
-  await page.getByRole("button", { name: "Quality", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Add quality check", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "SQL expression", exact: true })
-    .click();
-  let dialog = page.getByRole("dialog", {
-    name: "Add quality check",
+  await expectCompactCards(page);
+  const card = page.getByRole("article", {
+    name: "native_roundtrip",
     exact: true,
   });
-  await expect(
-    dialog.getByRole("button", { name: "Save check", exact: true }),
-  ).toBeDisabled();
-  await dialog.getByLabel("Check ID").fill("customer_id_required");
-  await dialog
-    .getByLabel("SQL Expression", { exact: true })
-    .fill("Id IS NOT NULL");
-  await expect(
-    dialog.getByRole("checkbox", { name: "Aggregated check with SQL" }),
-  ).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(() => readQuality()?.checks?.[0]?.id)
-    .toBe("customer_id_required");
-
+  await expect(card).toContainText("Info");
+  await expect(card).not.toContainText("secret value");
   await page
-    .getByRole("button", {
-      name: "Duplicate customer_id_required",
-      exact: true,
-    })
+    .getByRole("button", { name: "Duplicate native_roundtrip", exact: true })
     .click();
-  dialog = page.getByRole("dialog", { name: "Add quality check", exact: true });
-  await expect(dialog.getByLabel("Check ID")).toHaveValue(
-    "customer_id_required_1",
+  dialog = dialogNamed(page, "Add quality check");
+  await expect(dialog.getByLabel("Check ID")).toHaveValue("native_roundtrip_1");
+  await selectOption(page, dialog, "Native format", "YAML");
+  const yaml = "custom: |\n  preserved indentation\n";
+  await dialog.getByLabel("Native YAML", { exact: true }).fill(yaml);
+  await dialog
+    .getByRole("checkbox", { name: "Enabled", exact: true })
+    .uncheck();
+  await saveCheck(dialog);
+  await expect
+    .poll(() => readCheck("native_roundtrip_1"))
+    .toMatchObject({
+      enabled: false,
+      definition: { type: "native", format: "yaml", value: yaml },
+    });
+  await expect(
+    page.getByRole("article", { name: "native_roundtrip_1" }),
+  ).toContainText("Disabled");
+  await loadQuality(page);
+  dialog = await editCheck(page, "native_roundtrip_1");
+  await expect(dialog.getByLabel("Native YAML", { exact: true })).toHaveValue(
+    yaml,
   );
+  await selectOption(page, dialog, "Native format", "Text");
+  const nativeText = "  arbitrary input\n";
+  await dialog.getByLabel("Native text", { exact: true }).fill(nativeText);
+  await saveCheck(dialog);
+  await expect
+    .poll(() => readCheck("native_roundtrip_1")?.definition)
+    .toEqual({ type: "native", format: "text", value: nativeText });
+  await generateAndCompare(page);
+  await deleteCheck(page, "native_roundtrip");
+  await deleteCheck(page, "native_roundtrip_1");
+});
+
+test("SQL definition and aggregate input stay in the detail dialog and autosave", async ({
+  page,
+}) => {
+  await openQuality(page);
+  let dialog = await addCheck(page, "SQL expression");
   await dialog.getByLabel("Check ID").fill("id_completeness");
+  await dialog.getByLabel("SQL dialect").fill("spark");
+  await expect(
+    dialog.getByRole("button", { name: "Save check" }),
+  ).toBeDisabled();
   await selectOption(page, dialog, "Execution", "Monitoring");
-  await selectOption(page, dialog, "Severity", "Warning");
+  await expect(
+    dialog.getByRole("combobox", { name: "On violation" }),
+  ).toHaveCount(0);
   await dialog
     .getByRole("checkbox", { name: "Aggregated check with SQL" })
     .check();
@@ -514,157 +308,69 @@ test("multiple SQL checks use structured dialogs and real backend generation", a
     page.getByRole("option", { name: "Enforcement", exact: true }),
   ).toBeDisabled();
   await page.keyboard.press("Escape");
-  await expect(
-    dialog.getByRole("button", { name: "Save check", exact: true }),
-  ).toBeDisabled();
-  const sql =
-    "SELECT COUNT(*) AS checked_rows, COUNT(Id) * 1.0 / NULLIF(COUNT(*), 0) AS measured_value FROM {target}";
-  await dialog.getByLabel("SQL Query", { exact: true }).fill(sql);
+  const query =
+    "SELECT COUNT(*) AS checked_rows, COUNT(Id) AS measured_value FROM {target}";
+  await dialog.getByLabel("SQL Query", { exact: true }).fill(query);
   await dialog
     .getByLabel("SQL Expression", { exact: true })
     .fill("measured_value >= 0.95");
-  await dialog.getByRole("combobox", { name: "On empty input" }).click();
-  await page
-    .getByRole("option", { name: "Report NO_DATA", exact: true })
-    .click();
-  await page.screenshot({
-    path: path.join(
-      process.env.DATAM8_QUALITY_SCREENSHOT_DIR || tmpdir(),
-      "datam8-quality-sql-dialog.png",
-    ),
-    fullPage: true,
-  });
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect.poll(() => readQuality()?.checks?.length).toBe(2);
-  expect(readQuality().checks[1]).toMatchObject({
-    id: "id_completeness",
-    severity: "warning",
-    sql,
-    onEmpty: "no_data",
-  });
-
-  await page
-    .getByRole("button", { name: "Edit id_completeness", exact: true })
-    .click();
-  dialog = page.getByRole("dialog", {
-    name: "Edit quality check",
+  await selectOption(page, dialog, "On empty input", "Report NO_DATA");
+  await saveCheck(dialog);
+  await expect
+    .poll(() => readCheck("id_completeness"))
+    .toMatchObject({
+      definition: {
+        type: "sql",
+        expression: "measured_value >= 0.95",
+        dialect: "spark",
+      },
+      input: { type: "sql", query, onEmpty: "no_data" },
+    });
+  await expectCompactCards(page);
+  const card = page.getByRole("article", {
+    name: "id_completeness",
     exact: true,
   });
+  await expect(card).not.toContainText("measured_value");
+  await expect(card).toContainText("Aggregate monitoring");
+  dialog = await editCheck(page, "id_completeness");
+  await selectOption(page, dialog, "Definition", "Native");
+  await expect(
+    dialog.getByLabel("SQL Expression", { exact: true }),
+  ).toHaveCount(0);
+  await selectOption(page, dialog, "Definition", "SQL expression");
+  await expect(
+    dialog.getByLabel("SQL Expression", { exact: true }),
+  ).toHaveValue("measured_value >= 0.95");
   await dialog
     .getByLabel("SQL Expression", { exact: true })
     .fill("measured_value > 0");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  expect(readQuality().checks[1].expression).toBe("measured_value >= 0.95");
-  await expectCompactCards(page);
-  await expect(
-    page.getByRole("article", { name: "id_completeness", exact: true }),
-  ).not.toContainText("measured_value");
-  await expect(
-    page.getByRole("article", { name: "customer_id_required", exact: true }),
-  ).not.toContainText("Id IS NOT NULL");
-
-  await page
-    .getByRole("button", { name: "Edit customer_id_required", exact: true })
-    .click();
-  dialog = page.getByRole("dialog", {
-    name: "Edit quality check",
-    exact: true,
-  });
-  await dialog.getByLabel("SQL Expression", { exact: true }).fill("Id >= 0");
-  await dialog.getByRole("button", { name: "Save check", exact: true }).click();
-  await expect
-    .poll(() => readQuality()?.checks?.[0]?.expression)
-    .toBe("Id >= 0");
-  expect(readQuality().checks[1].expression).toBe("measured_value >= 0.95");
-
-  await page
-    .getByRole("button", { name: "Add reference", exact: true })
-    .click();
-  const reference = page.getByRole("dialog", {
-    name: "Add reference",
-    exact: true,
-  });
-  await reference.getByLabel("Reference alias").fill("allowed");
-  await reference.getByRole("combobox").click();
-  await page.getByRole("option", { name: "Other (13)", exact: true }).click();
-  await reference
-    .getByRole("button", { name: "Save reference", exact: true })
-    .click();
-  await expect
-    .poll(() => readQuality()?.references?.allowed?.entityId)
-    .toBe(13);
-
-  await page.getByText("Other", { exact: true }).first().dblclick();
-  await page.getByText("Customer", { exact: true }).first().dblclick();
-  await page.getByRole("button", { name: "Quality", exact: true }).click();
-  await expect(
-    page.getByRole("button", {
-      name: "Edit customer_id_required",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit id_completeness", exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    path: path.join(
-      process.env.DATAM8_QUALITY_SCREENSHOT_DIR || tmpdir(),
-      "datam8-quality-sql-list.png",
-    ),
-    fullPage: true,
-  });
-
-  let generationRequests = 0;
-  page.on("request", (r) => {
-    if (
-      r.method() === "POST" &&
-      new URL(r.url()).pathname === "/model/generate"
-    )
-      generationRequests++;
-  });
+  expect(readCheck("id_completeness").definition.expression).toBe(
+    "measured_value >= 0.95",
+  );
+  await page.getByLabel("Maximum failure rate (%)").fill("-1");
   await page
     .getByRole("button", { name: "Toggle generator", exact: true })
     .click();
-  await page.getByLabel("Maximum failure rate (%)").fill("-1");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(
     page.getByText("Resolve unsaved changes before generating."),
   ).toBeVisible();
-  expect(generationRequests).toBe(0);
+  expect(readQuality().maxFailureRatePct).toBeUndefined();
   await page.getByLabel("Maximum failure rate (%)").fill("5");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect.poll(() => readQuality().maxFailureRatePct).toBe(5);
   await expect
     .poll(() => {
       try {
         return JSON.parse(
           readFileSync(path.join(root, "output/quality/Customer.json"), "utf8"),
-        ).maxFailureRatePct;
+        );
       } catch {
         return null;
       }
     })
-    .toBe(5);
-  expect(
-    JSON.parse(
-      readFileSync(path.join(root, "output/quality/Customer.json"), "utf8"),
-    ),
-  ).toEqual(readQuality());
-  await page
-    .getByRole("button", { name: "Delete id_completeness", exact: true })
-    .click();
-  await expect.poll(() => readQuality()?.checks?.length).toBe(1);
-  expect(readQuality().checks[0].id).toBe("customer_id_required");
-  await page
-    .getByRole("button", { name: "Delete customer_id_required", exact: true })
-    .click();
-  await expect.poll(() => readQuality()?.checks?.length).toBe(0);
-  const response = await request.post(`${base}/model/generate`, {
-    data: { target: "quality", cleanOutput: true },
-  });
-  expect(response.ok()).toBeTruthy();
-  expect(
-    JSON.parse(
-      readFileSync(path.join(root, "output/quality/Customer.json"), "utf8"),
-    ).checks,
-  ).toEqual([]);
+    .toEqual(readQuality());
+  await deleteCheck(page, "id_completeness");
 });

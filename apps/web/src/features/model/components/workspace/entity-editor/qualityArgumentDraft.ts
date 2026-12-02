@@ -49,8 +49,10 @@ export function argumentEntry(
 }
 
 export function argumentEntries(
-  value: Record<string, unknown>,
+  value: Record<string, unknown> | unknown[],
 ): ArgumentEntry[] {
+  if (Array.isArray(value))
+    return value.map((item, index) => argumentEntry(String(index), item));
   return Object.entries(value).map(([name, item]) => argumentEntry(name, item));
 }
 

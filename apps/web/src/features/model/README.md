@@ -60,28 +60,17 @@ settings and rules participate in tab drafts and dirty detection. Invalid qualit
 blocks persistence; generation flushes editor saves first. Backend validation is
 canonical; see the [contract](../../../../../submodules/datam8-generator/docs/backend-contract.md#entity-quality-requirements).
 
-The overview reuses the Relationships card layout for each check, showing its
-ID, description, definition kind, execution and severity. Edit, duplicate and
-delete use the shared icon actions. SQL expressions, queries, function names
-and arguments appear only in the detail dialog; cards have no expandable editor.
-The rule dialog derives its definition type from `expression` or `function`.
-SQL keeps the existing text editor; native definitions have a function name and
-typed argument rows for text, numbers, booleans, null, lists and nested objects.
-Lists support explicit ordering. The JSON view supports bulk entry and complex
-configurations; switching views preserves the same values and types. Incomplete
-rows, duplicate object keys and invalid JSON stay in the local dialog draft.
-Switching definition types persists only the selected variant. Function names
-and argument semantics are validated by DQX at runtime, without a frontend
-catalogue or function-specific forms. See the sample's
+The overview reuses the Relationships card layout for each check's ID,
+description, type, execution, severity and enabled state. Edit, duplicate and
+delete use the shared icon actions. The full definition is in the detail dialog.
+
+Choose SQL or Native in the dialog. SQL uses a text editor with an optional
+dialect. Native supports JSON objects and arrays in structured and raw views,
+plus YAML and text editors. The JSON editor blocks numbers that JavaScript
+would round and preserves nested values when switching views. Enforcement
+shows the effective violation action when no override is set. Monitoring can
+add aggregate SQL input. All fields save through the existing autosave queue.
+
+See the sample's
 [Quality reference](https://github.com/oraylis/datam8-sample-solution/blob/feature/quality-framework/generate/databricks-lake/quality.md)
-for SQL and native examples, including aggregate monitoring.
-
-The check list shows definitions, execution and severity together. The rule
-dialog separates the definition from execution/severity context; aggregate SQL
-appears only for monitoring. Both argument views use the same validation and
-commit through the existing Save check/autosave sequence.
-
-The argument editor blocks nonfinite numbers, integers outside JavaScript's safe
-integer range and decimal input that would round to a different JSON value. Such
-values remain in the dialog with an error instead of being saved as a rounded
-number or null. The backend schema keeps its general JSON argument contract.
+for DQX execution examples and supported native formats.

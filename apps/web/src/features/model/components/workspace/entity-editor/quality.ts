@@ -9,7 +9,7 @@ const nonblank = (v: unknown): v is string =>
   typeof v === "string" && !!v.trim();
 
 const numberError =
-  "Arguments contain a number that cannot be saved without loss of precision.";
+  "Native JSON contains a number that cannot be saved without loss of precision.";
 
 function unsafeNumber(value: unknown): boolean {
   if (typeof value === "number")
@@ -35,14 +35,17 @@ function decimalValue(token: string): string {
   return `${token.startsWith("-") ? "-" : ""}${significant}e${power}`;
 }
 
-export function parseQualityArguments(text: string): Record<string, unknown> {
+export function parseQualityJson(
+  text: string,
+): Record<string, unknown> | unknown[] {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    throw new Error("Arguments must contain valid JSON.");
+    throw new Error("Enter valid JSON.");
   }
-  if (!record(value)) throw new Error("Arguments must be a JSON object.");
+  if (!record(value) && !Array.isArray(value))
+    throw new Error("Native JSON must be an object or array.");
   if (unsafeNumber(value)) throw new Error(numberError);
   // JSON.parse has already checked the syntax. Skip strings before inspecting
   // number tokens, including decimals that round to zero or to another value.
@@ -57,19 +60,16 @@ export function parseQualityArguments(text: string): Record<string, unknown> {
   return value;
 }
 
+const unknownKeys = (data: Record<string, unknown>, keys: string[]) =>
+  Object.keys(data).some((key) => !keys.includes(key));
+
 export function qualityErrors(value: unknown): string[] {
   if (value === undefined) return [];
   if (!record(value) || !Array.isArray(value.checks))
     return ["Quality requires a checks list."];
   const errors: string[] = [];
-  if (
-    Object.keys(value).some(
-      (k) => !["checks", "maxFailureRatePct", "references"].includes(k),
-    )
-  )
-    errors.push(
-      "Unsupported Quality field. Use checks, maxFailureRatePct and references.",
-    );
+  if (unknownKeys(value, ["checks", "maxFailureRatePct"]))
+    errors.push("Unsupported Quality field.");
   if (
     "maxFailureRatePct" in value &&
     (typeof value.maxFailureRatePct !== "number" ||
@@ -80,24 +80,7 @@ export function qualityErrors(value: unknown): string[] {
     errors.push(
       "Failure percentage must be a finite number between 0 and 100.",
     );
-  if ("references" in value) {
-    if (!record(value.references))
-      errors.push("References must be named entity bindings.");
-    else
-      for (const [alias, binding] of Object.entries(value.references)) {
-        if (
-          !identifier(alias) ||
-          !record(binding) ||
-          Object.keys(binding).length !== 1 ||
-          typeof binding.entityId !== "number" ||
-          !Number.isInteger(binding.entityId) ||
-          binding.entityId < 0
-        )
-          errors.push(
-            `Reference ${alias} requires a valid alias and exactly a nonnegative integer entityId.`,
-          );
-      }
-  }
+
   const seen = new Set<string>();
   for (const check of value.checks) {
     if (!record(check)) {
@@ -105,66 +88,90 @@ export function qualityErrors(value: unknown): string[] {
       continue;
     }
     const label = typeof check.id === "string" ? check.id : "New check";
-    if (!identifier(check.id)) errors.push(`${label}: Invalid check ID.`);
+    const invalid = (message: string) => errors.push(`${label}: ${message}`);
+    if (!identifier(check.id)) invalid("Invalid check ID.");
     else {
-      if (seen.has(check.id)) errors.push(`${label}: ID must be unique.`);
-      seen.add(check.id);
+      if (seen.has(label)) invalid("ID must be unique.");
+      seen.add(label);
     }
     if (
-      Object.keys(check).some(
-        (k) =>
-          ![
-            "id",
-            "execution",
-            "expression",
-            "function",
-            "arguments",
-            "severity",
-            "description",
-            "sql",
-            "onEmpty",
-          ].includes(k),
-      )
+      unknownKeys(check, [
+        "id",
+        "execution",
+        "enabled",
+        "description",
+        "severity",
+        "onViolation",
+        "definition",
+        "input",
+      ])
     )
-      errors.push(`${label}: Unsupported check field.`);
+      invalid("Unsupported check field.");
     if (check.execution !== "enforcement" && check.execution !== "monitoring")
-      errors.push(`${label}: Select an execution mode.`);
-    if ("expression" in check === "function" in check)
-      errors.push(`${label}: Define exactly one of expression or function.`);
-    if ("expression" in check && !nonblank(check.expression))
-      errors.push(`${label}: Enter a SQL expression.`);
-    if ("function" in check && !nonblank(check.function))
-      errors.push(`${label}: Enter a native function name.`);
-    if (
-      "arguments" in check &&
-      (!("function" in check) || !record(check.arguments))
-    )
-      errors.push(`${label}: Arguments require a function and a JSON object.`);
-    if ("arguments" in check && unsafeNumber(check.arguments))
-      errors.push(`${label}: ${numberError}`);
+      invalid("Select an execution mode.");
+    if ("enabled" in check && typeof check.enabled !== "boolean")
+      invalid("Enabled must be a boolean.");
+    if ("description" in check && typeof check.description !== "string")
+      invalid("Description must be a string.");
     if (
       "severity" in check &&
-      check.severity !== "error" &&
-      check.severity !== "warning"
+      !["error", "warning", "info"].some(
+        (severity) => severity === check.severity,
+      )
     )
-      errors.push(`${label}: Severity must be error or warning.`);
-    if ("description" in check && typeof check.description !== "string")
-      errors.push(`${label}: Description must be a string.`);
+      invalid("Select a severity.");
     if (
-      "sql" in check &&
-      (!nonblank(check.sql) || check.execution !== "monitoring")
+      "onViolation" in check &&
+      (check.execution !== "enforcement" ||
+        !["keep", "drop", "quarantine", "fail"].some(
+          (action) => action === check.onViolation,
+        ))
     )
-      errors.push(
-        `${label}: SQL Query requires monitoring and a nonblank query.`,
+      invalid(
+        "On violation is only available for enforcement and requires a valid action.",
       );
-    if (
-      "onEmpty" in check &&
-      (!("sql" in check) ||
-        (check.onEmpty !== "evaluate" && check.onEmpty !== "no_data"))
-    )
-      errors.push(
-        `${label}: onEmpty requires SQL Query and must be evaluate or no_data.`,
-      );
+
+    const definition = check.definition;
+    if (!record(definition)) invalid("Provide a SQL or native definition.");
+    else if (definition.type === "sql") {
+      if (!nonblank(definition.expression)) invalid("Enter a SQL expression.");
+      if (unknownKeys(definition, ["type", "expression", "dialect"]))
+        invalid("Unsupported SQL definition field.");
+      if ("dialect" in definition && !nonblank(definition.dialect))
+        invalid("SQL dialect must be a nonblank string.");
+    } else if (definition.type === "native") {
+      if (unknownKeys(definition, ["type", "format", "value"]))
+        invalid("Unsupported native definition field.");
+      if (definition.format === "json") {
+        if (!record(definition.value) && !Array.isArray(definition.value))
+          invalid("Native JSON must be an object or array.");
+        else if (unsafeNumber(definition.value)) invalid(numberError);
+      } else if (definition.format === "yaml" || definition.format === "text") {
+        if (typeof definition.value !== "string")
+          invalid("Native YAML and text must be strings.");
+      } else invalid("Select a native format.");
+    } else invalid("Provide a SQL or native definition.");
+
+    if ("input" in check) {
+      const input = check.input;
+      if (
+        check.execution !== "monitoring" ||
+        !record(input) ||
+        input.type !== "sql" ||
+        !nonblank(input.query)
+      )
+        invalid("SQL input requires monitoring and a nonblank query.");
+      else {
+        if (unknownKeys(input, ["type", "query", "onEmpty"]))
+          invalid("Unsupported SQL input field.");
+        if (
+          "onEmpty" in input &&
+          input.onEmpty !== "evaluate" &&
+          input.onEmpty !== "no_data"
+        )
+          invalid("On empty input must be evaluate or no_data.");
+      }
+    }
   }
   return errors;
 }

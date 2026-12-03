@@ -98,22 +98,6 @@
   align-self: end;
   min-height: 36px;
 }
-.quality-empty {
-  display: grid;
-  justify-items: center;
-  padding: 40px 24px;
-  gap: 10px;
-  border: 1px dashed hsl(var(--ui-border));
-  border-radius: 12px;
-}
-.quality-empty svg {
-  color: hsl(var(--ui-muted-foreground));
-}
-.quality-empty p {
-  margin: 0;
-  color: hsl(var(--ui-muted-foreground));
-  font-size: 12px;
-}
 .quality-rule-dialog.codex-dialog {
   width: min(800px, calc(100vw - 48px));
   max-width: 800px;

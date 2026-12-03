@@ -1,5 +1,5 @@
 import { useId, useImperativeHandle, useState, type Ref } from "react";
-import { Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   Button,
   Checkbox,
@@ -262,7 +262,7 @@ export function EntityQualityEditor({
   return (
     <section aria-label="Quality configuration" className="quality-workspace">
       {saveError && <p role="alert">{saveError}</p>}
-      {checks.length ? (
+      {checks.length > 0 && (
         <div className="quality-check-list" aria-label="Quality checks">
           {checks.map((check, index) => (
             <article
@@ -325,14 +325,6 @@ export function EntityQualityEditor({
               </div>
             </article>
           ))}
-        </div>
-      ) : (
-        <div className="quality-empty">
-          <ShieldCheck size={24} />
-          <h4>No quality checks configured</h4>
-          <p>
-            Add a SQL expression or a native check to check this entity's data.
-          </p>
         </div>
       )}
       <Dialog
@@ -500,7 +492,10 @@ export function EntityQualityEditor({
                               value: "evaluate",
                               label: "Evaluate the condition",
                             },
-                            { value: "no_data", label: "Report NO_DATA" },
+                            {
+                              value: "no_data",
+                              label: "Skip check and mark as no data",
+                            },
                           ]}
                           onChange={(onEmpty) =>
                             updateDraft({

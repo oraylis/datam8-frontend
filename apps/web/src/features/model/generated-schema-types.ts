@@ -405,7 +405,6 @@ export interface NativeDefinition {
     | {
         [k: string]: unknown;
       }
-    | unknown[]
     | string;
 }
 /**

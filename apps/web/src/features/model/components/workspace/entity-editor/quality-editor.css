@@ -32,35 +32,66 @@
   gap: 16px;
 }
 .quality-workspace h4,
+.quality-gate h4,
 .quality-rule-dialog h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
 .quality-section-heading p,
-.quality-setting p {
+.quality-gate p {
   margin: 5px 0 0;
   font-size: 12px;
   line-height: 1.6;
   color: hsl(var(--ui-muted-foreground));
 }
-.quality-settings {
-  padding-top: 8px;
-}
-.quality-setting {
+.quality-gate {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 24px;
+  margin-inline: 16px;
+  padding-block: 12px 16px;
   border-top: 1px solid hsl(var(--ui-border));
-  padding-top: 18px;
 }
-.quality-setting > label {
-  display: grid;
-  gap: 8px;
-  margin-top: 18px;
-  max-width: 220px;
-  font-size: 12px;
+.quality-gate-copy {
+  flex: 1 1 240px;
 }
-.quality-json-root {
-  margin-top: 12px;
-  max-width: 150px;
+.quality-gate-copy p {
+  max-width: 50ch;
+}
+.quality-gate-control {
+  width: min(164px, 100%);
+}
+.quality-gate-control .label-token {
+  color: hsl(var(--ui-foreground));
+}
+.quality-gate-input {
+  position: relative;
+  display: block;
+}
+.quality-gate-input input {
+  padding-inline-end: 32px;
+  appearance: textfield;
+}
+.quality-gate-input input::-webkit-inner-spin-button,
+.quality-gate-input input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.quality-gate-input > span {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: hsl(var(--ui-muted-foreground));
+  pointer-events: none;
+}
+.quality-gate p.quality-error {
+  color: hsl(var(--ui-destructive));
 }
 .quality-rule-fields > .quality-enabled-toggle {
   display: flex;
@@ -97,32 +128,23 @@
   padding: 24px 24px 18px;
 }
 .quality-rule-scroll {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
   overflow: auto;
   min-height: 0;
   padding: 0 24px 24px;
 }
-.quality-rule-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px 16px;
-}
-.quality-rule-fields > label,
-.quality-definition-input,
-.quality-aggregate-fields > label {
-  display: grid;
-  align-content: start;
-  gap: 8px;
+.quality-field {
+  display: block;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 500;
 }
-.quality-optional {
-  color: hsl(var(--ui-muted-foreground));
-  font-size: 11px;
+.quality-field > .quality-field-help {
+  margin-top: 6px;
+}
+.quality-rule-scroll :is(input, textarea, [role="combobox"]) {
   font-weight: 400;
-}
-.quality-definition-input {
-  margin-top: 20px;
 }
 .quality-field-help {
   display: block;
@@ -135,7 +157,7 @@
   font-size: inherit;
 }
 .quality-execution-help {
-  margin: 16px 0 8px;
+  margin: 0;
 }
 .quality-sql-editor {
   min-height: 120px;
@@ -143,13 +165,13 @@
   font-size: 12px;
   resize: vertical;
 }
-.quality-arguments {
-  margin-top: 24px;
-}
 .quality-view-tabs {
   height: 32px;
-  padding: 2px;
-  border-radius: 8px;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
 }
 .quality-view-tabs > button {
   min-width: 53px;
@@ -271,6 +293,9 @@
   grid-template-columns: minmax(110px, 0.85fr) 104px minmax(100px, 1fr) 72px;
   min-width: 440px;
 }
+.quality-argument-children .quality-argument-row--array {
+  grid-template-columns: minmax(110px, 0.85fr) 104px minmax(100px, 1fr) 96px;
+}
 .quality-argument-children .quality-argument:first-child {
   border-top: 0;
 }
@@ -287,16 +312,22 @@
 }
 .quality-json-editor {
   min-height: 230px;
-  margin-top: 13px;
   font-size: 12px;
   line-height: 1.8;
   tab-size: 2;
 }
+.quality-arguments > .quality-json-editor {
+  margin-top: 13px;
+  min-height: 112px;
+  max-height: min(340px, 42dvh);
+  field-sizing: content;
+  overflow: auto;
+  resize: vertical;
+}
 
 .quality-monitoring {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid hsl(var(--ui-border));
+  padding-block: 12px;
+  border-block: 1px solid hsl(var(--ui-border));
 }
 .quality-aggregate-toggle {
   display: flex;
@@ -305,12 +336,7 @@
   font-size: 12px;
 }
 .quality-aggregate-fields {
-  display: grid;
-  gap: 18px;
-  padding-top: 18px;
-}
-.quality-aggregate-fields > label:last-child {
-  max-width: 340px;
+  padding-top: 12px;
 }
 .quality-rule-footer {
   padding: 16px 24px;
@@ -340,9 +366,8 @@
     padding-left: 16px;
     padding-right: 16px;
   }
-  .quality-rule-fields {
+  .form-grid.quality-rule-fields {
     grid-template-columns: 1fr;
-    gap: 14px;
   }
   .quality-save-status {
     max-width: 100%;

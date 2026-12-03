@@ -1,5 +1,5 @@
 import type { Quality } from "../../../generated-schema-types";
-import { EntityQualityEditor, type EntityQualityEditorHandle } from "./EntityQualityEditor";
+import { EntityQualityEditor, EntityQualityGate, type EntityQualityEditorHandle } from "./EntityQualityEditor";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PropertyAssignment } from "@datam8/types";
@@ -540,6 +540,11 @@ export const EntityEditor = (props: EntityEditorProps) => {
   if (!selectedEntity) return <div className="muted">Select an entity to view.</div>;
   const effectiveProduct = typeof effectiveDataProduct === "string" ? effectiveDataProduct.trim() : "";
   const effectiveModule = typeof effectiveDataModule === "string" ? effectiveDataModule.trim() : "";
+  const updateQuality = (value: Quality) => {
+    setQuality(value);
+    markEntityDirty();
+    persistAfterStateFlush("dropdown-change");
+  };
 
   return (
     <div className="panel">
@@ -903,9 +908,9 @@ export const EntityEditor = (props: EntityEditorProps) => {
                   onDeleteRelationship={() => persistAfterStateFlush("delete-item")}
                 />
               )}
-              {entitySection === "quality" && <EntityQualityEditor ref={qualityEditorRef} quality={quality} saveError={saveError} onChange={(value) => {
-                setQuality(value); markEntityDirty(); persistAfterStateFlush("dropdown-change");
-              }} />}
+              {entitySection === "quality" && (
+                <EntityQualityEditor ref={qualityEditorRef} quality={quality} saveError={saveError} onChange={updateQuality} />
+              )}
               {entitySection === "attributes" && saveError && <p role="alert">{saveError}</p>}
               {entitySection === "transformations" && (
                 <EntityTransformationsEditor
@@ -947,6 +952,9 @@ export const EntityEditor = (props: EntityEditorProps) => {
             </div>
         )}
       </div>
+      {mode === "form" && entitySection === "quality" && (
+        <EntityQualityGate quality={quality} onChange={updateQuality} />
+      )}
       <BulkAttributeEditDialog
         open={bulkEditOpen}
         onOpenChange={setBulkEditOpen}

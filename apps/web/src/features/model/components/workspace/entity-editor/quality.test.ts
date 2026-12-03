@@ -20,7 +20,7 @@ describe("quality v2 structural checks", () => {
             definition: {
               type: "native",
               format: "json",
-              value: [{ nested: [null, true] }],
+              value: { items: [{ nested: [null, true] }] },
             },
             input: { type: "sql", query: "SELECT 1", onEmpty: "no_data" },
           },
@@ -49,6 +49,8 @@ describe("quality v2 structural checks", () => {
     { definition: { type: "sql", expression: "  " } },
     { definition: { type: "sql", expression: "TRUE", arguments: {} } },
     { definition: { type: "native", format: "json", value: "[]" } },
+    { definition: { type: "native", format: "json", value: [] } },
+    { definition: { type: "native", format: "json", value: [{}] } },
     { definition: { type: "native", format: "yaml", value: [] } },
   ])("rejects invalid check %o", (patch) => {
     expect(qualityErrors({ checks: [{ ...base, ...patch }] })).not.toEqual([]);
@@ -72,10 +74,12 @@ describe("quality v2 structural checks", () => {
 });
 
 describe("parseQualityJson", () => {
-  it("preserves nested values in both root types", () => {
+  it("preserves nested lists and objects", () => {
     expect(
-      parseQualityJson('[null, {"nested":[true,0.25,"9007199254740993"]}]'),
-    ).toEqual([null, { nested: [true, 0.25, "9007199254740993"] }]);
+      parseQualityJson(
+        '{"items":[null, {"nested":[true,0.25,"9007199254740993"]}]}',
+      ),
+    ).toEqual({ items: [null, { nested: [true, 0.25, "9007199254740993"] }] });
     expect(parseQualityJson('{"limit":1e3}')).toEqual({ limit: 1000 });
   });
 
@@ -88,7 +92,16 @@ describe("parseQualityJson", () => {
     },
   );
 
-  it.each(["{", "null", "3", '"text"'])("rejects invalid root %s", (value) => {
-    expect(() => parseQualityJson(value)).toThrow();
+  it.each(["null", "3", '"text"', "[]", "[{}]"])(
+    "rejects invalid root %s",
+    (value) => {
+      expect(() => parseQualityJson(value)).toThrow(
+        "must be an object at the root",
+      );
+    },
+  );
+
+  it("rejects malformed JSON", () => {
+    expect(() => parseQualityJson("{")).toThrow("Enter valid JSON.");
   });
 });

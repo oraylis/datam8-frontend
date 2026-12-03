@@ -35,17 +35,16 @@ function decimalValue(token: string): string {
   return `${token.startsWith("-") ? "-" : ""}${significant}e${power}`;
 }
 
-export function parseQualityJson(
-  text: string,
-): Record<string, unknown> | unknown[] {
+const jsonRootError = "Native JSON must be an object at the root.";
+
+export function parseQualityJson(text: string): Record<string, unknown> {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     throw new Error("Enter valid JSON.");
   }
-  if (!record(value) && !Array.isArray(value))
-    throw new Error("Native JSON must be an object or array.");
+  if (!record(value)) throw new Error(jsonRootError);
   if (unsafeNumber(value)) throw new Error(numberError);
   // JSON.parse has already checked the syntax. Skip strings before inspecting
   // number tokens, including decimals that round to zero or to another value.
@@ -143,8 +142,7 @@ export function qualityErrors(value: unknown): string[] {
       if (unknownKeys(definition, ["type", "format", "value"]))
         invalid("Unsupported native definition field.");
       if (definition.format === "json") {
-        if (!record(definition.value) && !Array.isArray(definition.value))
-          invalid("Native JSON must be an object or array.");
+        if (!record(definition.value)) invalid(jsonRootError);
         else if (unsafeNumber(definition.value)) invalid(numberError);
       } else if (definition.format === "yaml" || definition.format === "text") {
         if (typeof definition.value !== "string")

@@ -1,5 +1,5 @@
 import { useId, useImperativeHandle, useState, type Ref } from "react";
-import { Copy, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import {
   Button,
   Checkbox,
@@ -41,7 +41,6 @@ type Draft = {
   yaml: string;
   text: string;
   json: string;
-  root: "object" | "array";
   argumentMode: "fields" | "json";
   argumentRows: ArgumentEntry[];
   aggregate: boolean;
@@ -54,11 +53,87 @@ const violationOptions = [
   { value: "drop", label: "Drop" },
   { value: "fail", label: "Fail" },
 ];
+const violationOptionsWithReset = [
+  ...violationOptions,
+  { value: "default", label: "Use severity default" },
+];
 
 export type EntityQualityEditorHandle = {
   addSqlCheck: () => void;
   addNativeCheck: () => void;
 };
+
+export function EntityQualityGate({
+  quality,
+  onChange,
+}: {
+  quality?: Quality;
+  onChange: (value: Quality) => void;
+}) {
+  const headingId = useId();
+  const statusId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? String(quality?.maxFailureRatePct ?? "");
+  const rate = Number(text);
+  const valid =
+    text === "" || (Number.isFinite(rate) && rate >= 0 && rate <= 100);
+  const status = !valid
+    ? "Enter a percentage between 0 and 100."
+    : text === ""
+      ? "No limit set"
+      : rate === 0
+        ? "Stops on any error"
+        : `Stops above ${text}%`;
+
+  return (
+    <section className="quality-gate" aria-labelledby={headingId}>
+      <div className="quality-gate-copy">
+        <h4 id={headingId}>Quality gate</h4>
+        <p>
+          Stops dependent processing when the share of rows with errors exceeds
+          the limit. Valid rows and metrics are written first.
+        </p>
+      </div>
+      <div className="quality-gate-control">
+        <label>
+          <span className="label-token">
+            Maximum failure rate<span className="sr-only"> (%)</span>
+          </span>
+          <span className="quality-gate-input">
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              value={text}
+              aria-describedby={statusId}
+              aria-invalid={!valid}
+              data-explicit-autosave="true"
+              placeholder="—"
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={() => {
+                if (draft === null) return;
+                const next = { ...quality, checks: quality?.checks ?? [] };
+                if (text === "") delete next.maxFailureRatePct;
+                else next.maxFailureRatePct = rate;
+                onChange(next);
+                setDraft(null);
+              }}
+            />
+            <span aria-hidden="true">%</span>
+          </span>
+        </label>
+        <p
+          id={statusId}
+          className={valid ? undefined : "quality-error"}
+          aria-live="polite"
+        >
+          {status}
+        </p>
+      </div>
+    </section>
+  );
+}
 
 export function EntityQualityEditor({
   ref,
@@ -75,21 +150,18 @@ export function EntityQualityEditor({
   const aggregateId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
-  const [threshold, setThreshold] = useState<string | null>(null);
   const updateDraft = (patch: Partial<Draft>) =>
     setDraft((d) => (d ? { ...d, ...patch } : d));
   const open = (
     index: number | null,
-    copy = false,
     definition: Draft["definition"] = "sql",
   ) => {
     const check = index === null ? undefined : checks[index];
-    setEditing(copy ? null : index);
+    setEditing(index);
     let id = check?.id || "quality_check";
-    if (index === null || copy) {
+    if (index === null) {
       let n = 1;
-      while (checks.some((c) => c.id === id))
-        id = `${check?.id || "quality_check"}_${n++}`;
+      while (checks.some((c) => c.id === id)) id = `quality_check_${n++}`;
     }
     const stored = check?.definition;
     const native = stored?.type === "native" ? stored : undefined;
@@ -111,7 +183,6 @@ export function EntityQualityEditor({
       yaml: native?.format === "yaml" ? String(native.value) : "",
       text: native?.format === "text" ? String(native.value) : "",
       json: JSON.stringify(jsonValue, null, 2),
-      root: Array.isArray(jsonValue) ? "array" : "object",
       argumentMode: "fields",
       argumentRows: argumentEntries(jsonValue),
       aggregate: check?.input !== undefined,
@@ -121,7 +192,7 @@ export function EntityQualityEditor({
   };
   useImperativeHandle(ref, () => ({
     addSqlCheck: () => open(null),
-    addNativeCheck: () => open(null, false, "native"),
+    addNativeCheck: () => open(null, "native"),
   }));
   let parsedJson: ReturnType<typeof parseQualityJson> = {};
   let jsonError: string | null = null;
@@ -131,10 +202,7 @@ export function EntityQualityEditor({
     try {
       if (draft.argumentMode === "fields") {
         try {
-          jsonText = argumentEntriesJson(
-            draft.argumentRows,
-            draft.root === "array",
-          );
+          jsonText = argumentEntriesJson(draft.argumentRows);
         } catch (error) {
           fieldsError = true;
           throw error;
@@ -191,12 +259,6 @@ export function EntityQualityEditor({
     ? qualityErrors({ ...quality, checks: nextChecks })
     : [];
   if (jsonError) errors.unshift(jsonError);
-  const thresholdText = threshold ?? String(quality?.maxFailureRatePct ?? "");
-  const thresholdValid =
-    thresholdText === "" ||
-    (Number.isFinite(Number(thresholdText)) &&
-      Number(thresholdText) >= 0 &&
-      Number(thresholdText) <= 100);
   return (
     <section aria-label="Quality configuration" className="quality-workspace">
       {saveError && <p role="alert">{saveError}</p>}
@@ -211,7 +273,9 @@ export function EntityQualityEditor({
               <div className="section-header quality-check-header">
                 <div className="source-header-main">
                   <div className="source-eyebrow">
-                    <span className="source-kind source-kind--internal">
+                    <span
+                      className={`source-kind ${check.definition.type === "native" ? "source-kind--external" : "source-kind--internal"}`}
+                    >
                       {check.definition.type === "native" ? "Native" : "SQL"}
                     </span>
                     <span>
@@ -246,13 +310,6 @@ export function EntityQualityEditor({
                     <Pencil className="h-4 w-4" />
                   </IconBtn>
                   <IconBtn
-                    title={`Duplicate ${check.id}`}
-                    aria-label={`Duplicate ${check.id}`}
-                    onClick={() => open(index, true)}
-                  >
-                    <Copy className="h-4 w-4" />
-                  </IconBtn>
-                  <IconBtn
                     title={`Delete ${check.id}`}
                     aria-label={`Delete ${check.id}`}
                     onClick={() =>
@@ -278,41 +335,6 @@ export function EntityQualityEditor({
           </p>
         </div>
       )}
-      <div className="quality-settings">
-        <section className="quality-setting">
-          <div>
-            <h4>Quality gate</h4>
-            <p>
-              Stop dependent processing above this error rate, after valid rows
-              and metrics are written.
-            </p>
-          </div>
-          <label>
-            Maximum failure rate (%)
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              value={thresholdText}
-              data-explicit-autosave="true"
-              placeholder="No threshold"
-              onChange={(e) => setThreshold(e.target.value)}
-              onBlur={() => {
-                const next = { ...quality, checks };
-                if (thresholdText === "") delete next.maxFailureRatePct;
-                else next.maxFailureRatePct = Number(thresholdText);
-                onChange(next);
-                setThreshold(null);
-              }}
-            />
-          </label>
-          {!thresholdValid && (
-            <p role="alert" className="quality-error">
-              Enter a percentage between 0 and 100.
-            </p>
-          )}
-        </section>
-      </div>
       <Dialog
         open={draft !== null}
         onOpenChange={(isOpen) => {
@@ -333,20 +355,17 @@ export function EntityQualityEditor({
           </DialogHeader>
           {draft && (
             <div className="quality-rule-scroll">
-              <div className="quality-rule-fields">
-                <label>
-                  Check ID
+              <div className="form-grid quality-rule-fields">
+                <label className="quality-field">
+                  <span className="label-token">Check ID *</span>
                   <Input
                     value={draft.id}
                     onChange={(e) => updateDraft({ id: e.target.value })}
                     placeholder="customer_unique"
                   />
                 </label>
-                <label>
-                  <span>
-                    Description{" "}
-                    <span className="quality-optional">Optional</span>
-                  </span>
+                <label className="quality-field">
+                  <span className="label-token">Description</span>
                   <Input
                     aria-label="Description"
                     value={draft.description}
@@ -355,8 +374,8 @@ export function EntityQualityEditor({
                     }
                   />
                 </label>
-                <label>
-                  Execution
+                <label className="quality-field">
+                  <span className="label-token">Execution *</span>
                   <FormSelect
                     aria-label="Execution"
                     value={draft.execution}
@@ -375,8 +394,25 @@ export function EntityQualityEditor({
                     }
                   />
                 </label>
-                <label>
-                  Severity
+                <label className="quality-aggregate-toggle quality-enabled-toggle">
+                  <Checkbox
+                    aria-label="Enabled"
+                    checked={draft.enabled}
+                    onCheckedChange={(enabled) =>
+                      updateDraft({ enabled: enabled === true })
+                    }
+                  />
+                  Enabled
+                </label>
+                <p className="full quality-field-help quality-execution-help">
+                  {draft.execution === "enforcement"
+                    ? "Checks prepared input before writing. Errors count toward the quality gate."
+                    : "Checks the written target and records metrics without changing target rows."}
+                  {draft.aggregate &&
+                    " Disable aggregation before selecting enforcement."}
+                </p>
+                <label className="quality-field">
+                  <span className="label-token">Severity</span>
                   <FormSelect
                     aria-label="Severity"
                     value={draft.severity}
@@ -390,71 +426,22 @@ export function EntityQualityEditor({
                     }
                   />
                 </label>
-                <label>
-                  Definition
-                  <FormSelect
-                    aria-label="Definition"
-                    value={draft.definition}
-                    options={[
-                      { value: "sql", label: "SQL expression" },
-                      { value: "native", label: "Native" },
-                    ]}
-                    onChange={(definition) =>
-                      updateDraft({
-                        definition: definition as Draft["definition"],
-                      })
-                    }
-                  />
-                </label>
-                {draft.definition === "native" ? (
-                  <label>
-                    Format
-                    <FormSelect
-                      aria-label="Native format"
-                      value={draft.format}
-                      options={[
-                        { value: "json", label: "JSON" },
-                        { value: "yaml", label: "YAML" },
-                        { value: "text", label: "Text" },
-                      ]}
-                      onChange={(format) =>
-                        updateDraft({
-                          format: format as NativeDefinition["format"],
-                        })
-                      }
-                    />
-                  </label>
-                ) : (
-                  <label>
-                    <span>
-                      SQL dialect{" "}
-                      <span className="quality-optional">Optional</span>
-                    </span>
-                    <Input
-                      aria-label="SQL dialect"
-                      value={draft.dialect}
-                      onChange={(event) =>
-                        updateDraft({ dialect: event.target.value })
-                      }
-                    />
-                  </label>
-                )}
                 {draft.execution === "enforcement" && (
-                  <label>
-                    On violation
+                  <label className="quality-field">
+                    <span className="label-token">On violation</span>
                     <FormSelect
                       aria-label="On violation"
-                      value={draft.onViolation}
-                      options={[
-                        {
-                          value: "default",
-                          label:
-                            draft.severity === "error"
-                              ? "Default: Quarantine"
-                              : "Default: Keep",
-                        },
-                        ...violationOptions,
-                      ]}
+                      value={
+                        draft.onViolation === "default" ? "" : draft.onViolation
+                      }
+                      placeholder={
+                        draft.severity === "error" ? "Quarantine" : "Keep"
+                      }
+                      options={
+                        draft.onViolation === "default"
+                          ? violationOptions
+                          : violationOptionsWithReset
+                      }
                       onChange={(onViolation) =>
                         updateDraft({
                           onViolation: onViolation as Draft["onViolation"],
@@ -463,94 +450,7 @@ export function EntityQualityEditor({
                     />
                   </label>
                 )}
-                <label className="quality-aggregate-toggle quality-enabled-toggle">
-                  <Checkbox
-                    aria-label="Enabled"
-                    checked={draft.enabled}
-                    onCheckedChange={(enabled) =>
-                      updateDraft({ enabled: enabled === true })
-                    }
-                  />
-                  Enabled
-                </label>
               </div>
-              <p className="quality-field-help quality-execution-help">
-                {draft.execution === "enforcement"
-                  ? "Checks prepared input before writing. Errors count toward the quality gate."
-                  : "Checks the written target and records metrics without changing target rows."}
-                {draft.aggregate &&
-                  " Disable aggregation before selecting enforcement."}
-              </p>
-              {draft.definition === "sql" ? (
-                <label className="quality-definition-input">
-                  SQL Expression
-                  <Textarea
-                    aria-label="SQL Expression"
-                    spellCheck={false}
-                    className="quality-sql-editor font-mono"
-                    value={draft.expression}
-                    placeholder={
-                      draft.aggregate
-                        ? "COALESCE(measured_value >= 0.95, FALSE)"
-                        : "CustomerId IS NOT NULL"
-                    }
-                    onChange={(e) =>
-                      updateDraft({ expression: e.target.value })
-                    }
-                  />
-                  <span className="quality-field-help">
-                    Define NULL handling explicitly, for example{" "}
-                    <code>COALESCE(Amount &gt;= 0, FALSE)</code>.
-                  </span>
-                </label>
-              ) : draft.format === "json" ? (
-                <QualityJsonEditor
-                  root={draft.root}
-                  onRootChange={(root) => updateDraft({ root })}
-                  entries={draft.argumentRows}
-                  onEntriesChange={(argumentRows) =>
-                    updateDraft({ argumentRows })
-                  }
-                  json={draft.json}
-                  onJsonChange={(json) => updateDraft({ json })}
-                  mode={draft.argumentMode}
-                  canSwitch={
-                    draft.argumentMode === "fields" ? !fieldsError : !jsonError
-                  }
-                  onModeChange={(mode) => {
-                    if (mode === "json")
-                      updateDraft({
-                        argumentMode: mode,
-                        json: jsonError
-                          ? jsonText
-                          : JSON.stringify(parsedJson, null, 2),
-                      });
-                    else if (!jsonError)
-                      updateDraft({
-                        argumentMode: mode,
-                        root: Array.isArray(parsedJson) ? "array" : "object",
-                        argumentRows: argumentEntries(parsedJson),
-                      });
-                  }}
-                />
-              ) : (
-                <label className="quality-definition-input">
-                  {draft.format === "yaml" ? "Native YAML" : "Native text"}
-                  <Textarea
-                    aria-label={draft.format === "yaml" ? "Native YAML" : "Native text"}
-                    spellCheck={false}
-                    className="quality-json-editor font-mono"
-                    value={draft[draft.format]}
-                    onChange={(event) =>
-                      updateDraft(
-                        draft.format === "yaml"
-                          ? { yaml: event.target.value }
-                          : { text: event.target.value },
-                      )
-                    }
-                  />
-                </label>
-              )}
               {draft.execution === "monitoring" && (
                 <section
                   className="quality-monitoring"
@@ -571,11 +471,11 @@ export function EntityQualityEditor({
                     Aggregate results with a SQL query
                   </label>
                   {draft.aggregate && (
-                    <div className="quality-aggregate-fields">
-                      <label>
-                        SQL Query
+                    <div className="form-grid quality-rule-fields quality-aggregate-fields">
+                      <label className="full quality-field">
+                        <span className="label-token">SQL query *</span>
                         <Textarea
-                          aria-label="SQL Query"
+                          aria-label="SQL query"
                           spellCheck={false}
                           className="quality-sql-editor font-mono"
                           value={draft.sql}
@@ -590,8 +490,8 @@ export function EntityQualityEditor({
                           <code>{"{target}"}</code> for the current target.
                         </span>
                       </label>
-                      <label>
-                        On empty input
+                      <label className="quality-field">
+                        <span className="label-token">On empty input</span>
                         <FormSelect
                           aria-label="On empty input"
                           value={draft.onEmpty}
@@ -616,6 +516,125 @@ export function EntityQualityEditor({
                     </div>
                   )}
                 </section>
+              )}
+              <div className="form-grid quality-rule-fields">
+                <label className="quality-field">
+                  <span className="label-token">Definition *</span>
+                  <FormSelect
+                    aria-label="Definition"
+                    value={draft.definition}
+                    options={[
+                      { value: "sql", label: "SQL expression" },
+                      { value: "native", label: "Native" },
+                    ]}
+                    onChange={(definition) =>
+                      updateDraft({
+                        definition: definition as Draft["definition"],
+                      })
+                    }
+                  />
+                </label>
+                {draft.definition === "native" ? (
+                  <label className="quality-field">
+                    <span className="label-token">Format *</span>
+                    <FormSelect
+                      aria-label="Native format"
+                      value={draft.format}
+                      options={[
+                        { value: "json", label: "JSON" },
+                        { value: "yaml", label: "YAML" },
+                        { value: "text", label: "Text" },
+                      ]}
+                      onChange={(format) =>
+                        updateDraft({
+                          format: format as NativeDefinition["format"],
+                        })
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label className="quality-field">
+                    <span className="label-token">SQL dialect</span>
+                    <Input
+                      aria-label="SQL dialect"
+                      value={draft.dialect}
+                      onChange={(event) =>
+                        updateDraft({ dialect: event.target.value })
+                      }
+                    />
+                  </label>
+                )}
+              </div>
+              {draft.definition === "sql" ? (
+                <label className="quality-field">
+                  <span className="label-token">SQL expression *</span>
+                  <Textarea
+                    aria-label="SQL expression"
+                    spellCheck={false}
+                    className="quality-sql-editor font-mono"
+                    value={draft.expression}
+                    placeholder={
+                      draft.aggregate
+                        ? "COALESCE(measured_value >= 0.95, FALSE)"
+                        : "CustomerId IS NOT NULL"
+                    }
+                    onChange={(e) =>
+                      updateDraft({ expression: e.target.value })
+                    }
+                  />
+                  <span className="quality-field-help">
+                    Define NULL handling explicitly, for example{" "}
+                    <code>COALESCE(Amount &gt;= 0, FALSE)</code>.
+                  </span>
+                </label>
+              ) : draft.format === "json" ? (
+                <QualityJsonEditor
+                  entries={draft.argumentRows}
+                  onEntriesChange={(argumentRows) =>
+                    updateDraft({ argumentRows })
+                  }
+                  json={draft.json}
+                  onJsonChange={(json) => updateDraft({ json })}
+                  mode={draft.argumentMode}
+                  canSwitch={
+                    draft.argumentMode === "fields" ? !fieldsError : !jsonError
+                  }
+                  onModeChange={(mode) => {
+                    if (mode === "json")
+                      updateDraft({
+                        argumentMode: mode,
+                        json: jsonError
+                          ? jsonText
+                          : JSON.stringify(parsedJson, null, 2),
+                      });
+                    else if (!jsonError)
+                      updateDraft({
+                        argumentMode: mode,
+                        argumentRows: argumentEntries(parsedJson),
+                      });
+                  }}
+                />
+              ) : (
+                <label className="quality-field">
+                  <span className="label-token">
+                    {draft.format === "yaml" ? "Native YAML" : "Native text"}
+                  </span>
+                  <Textarea
+                    aria-label={
+                      draft.format === "yaml" ? "Native YAML" : "Native text"
+                    }
+                    spellCheck={false}
+                    className="quality-json-editor font-mono"
+                    value={draft[draft.format]}
+                    onChange={(event) =>
+                      updateDraft(
+                        draft.format === "yaml"
+                          ? { yaml: event.target.value }
+                          : { text: event.target.value },
+                      )
+                    }
+                  />
+                </label>
               )}
             </div>
           )}

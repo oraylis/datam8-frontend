@@ -21,6 +21,9 @@ async function expectCompactCards(page: Page) {
     .getByRole("region", { name: "Quality configuration" })
     .getByRole("article");
   await expect(cards.first()).toBeVisible();
+  await expect(cards.getByRole("button", { name: /^Duplicate / })).toHaveCount(
+    0,
+  );
   await expect(
     cards.locator("input, textarea, code, [aria-expanded]"),
   ).toHaveCount(0);
@@ -53,6 +56,12 @@ p = root / 'Quality.dm8s'; s=json.loads(p.read_text()); s['generatorTargets']=[{
 folder=root/'model/Raw'; folder.mkdir(parents=True,exist_ok=True)
 (folder/'Customer.json').write_text(json.dumps({'id':12,'name':'Customer','attributes':[{'name':'Id','ordinalNumber':1,'attributeType':'Regular','dataType':{'type':'int','nullable':True},'dateAdded':'2026-01-01T00:00:00Z'}],'sources':[],'relationships':[],'transformations':[]}))
 (folder/'Other.json').write_text(json.dumps({'id':13,'name':'Other','attributes':[{'name':'Id','ordinalNumber':1,'attributeType':'Regular','dataType':{'type':'int','nullable':True},'dateAdded':'2026-01-01T00:00:00Z'}],'sources':[],'relationships':[],'transformations':[]}))
+gate_probe = json.loads((folder/'Other.json').read_text())
+gate_probe.update(id=14, name='GateProbe', quality={'checks': [
+    {'id': f'probe_{i}', 'execution': 'enforcement', 'definition': {'type': 'sql', 'expression': 'Id IS NOT NULL'}}
+    for i in range(32)
+]})
+(folder/'GateProbe.json').write_text(json.dumps(gate_probe))
 mods=root/'generate/quality/__modules'; mods.mkdir(parents=True)
 (mods.parent/'quality.jinja2').write_text('{{ data }}')
 (mods/'payload.py').write_text('from pathlib import Path\\nimport json\\nfrom datam8.generate import register_payload,BasePayload\\n@register_payload("quality.jinja2")\\ndef quality(model, cache):\\n return [BasePayload(data=json.dumps(w.entity.quality.model_dump(mode="json",exclude_none=True)),output_path=Path(w.entity.name+".json")) for w in model.modelEntities.values() if w.entity.quality]\\n')
@@ -117,7 +126,7 @@ test.afterAll(async () => {
   if (root?.startsWith(path.join(tmpdir(), "datam8-quality-ui-")))
     rmSync(root, { recursive: true, force: true });
 });
-async function openQuality(page: Page) {
+async function openQuality(page: Page, entity = "Customer") {
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (
@@ -132,23 +141,24 @@ async function openQuality(page: Page) {
       }),
     });
   });
-  await loadQuality(page);
+  await loadQuality(page, entity);
 }
 
-async function loadQuality(page: Page) {
+async function loadQuality(page: Page, entity = "Customer") {
   await page.goto("/");
   await page
     .getByPlaceholder("Absolute path to .dm8s")
     .fill(path.join(root, "Quality.dm8s"));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
-  await page.getByText("Customer", { exact: true }).first().dblclick();
+  await page.getByText(entity, { exact: true }).first().dblclick();
   await page.getByRole("button", { name: "Quality", exact: true }).click();
 }
 
-const readQuality = () =>
-  JSON.parse(readFileSync(path.join(root, "model/Raw/Customer.json"), "utf8"))
-    .quality;
+const readQuality = (entity = "Customer") =>
+  JSON.parse(
+    readFileSync(path.join(root, "model/Raw", `${entity}.json`), "utf8"),
+  ).quality;
 const readCheck = (id: string) =>
   readQuality()?.checks?.find((rule: { id: string }) => rule.id === id);
 const dialogNamed = (page: Page, name: string) =>
@@ -201,21 +211,101 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
   await openQuality(page);
   let dialog = await addCheck(page, "Native");
   await dialog.getByLabel("Check ID").fill("native_roundtrip");
+  const severity = dialog.getByRole("combobox", {
+    name: "Severity",
+    exact: true,
+  });
+  const violation = dialog.getByRole("combobox", {
+    name: "On violation",
+    exact: true,
+  });
+  const severityBox = await severity.boundingBox();
+  const violationBox = await violation.boundingBox();
+  expect(
+    severityBox &&
+      violationBox &&
+      severityBox.y === violationBox.y &&
+      severityBox.x < violationBox.x,
+  ).toBe(true);
+  await severity.focus();
+  await page.keyboard.press("Tab");
+  await expect(violation).toBeFocused();
+  await page.setViewportSize({ width: 580, height: 900 });
+  const narrowSeverity = await severity.boundingBox();
+  const narrowViolation = await violation.boundingBox();
+  expect(
+    narrowSeverity && narrowViolation && narrowSeverity.y < narrowViolation.y,
+  ).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(violation).toHaveText("Quarantine");
   await selectOption(page, dialog, "Severity", "Info");
-  await expect(
-    dialog.getByRole("combobox", { name: "On violation" }),
-  ).toHaveText("Default: Keep");
+  await expect(violation).toHaveText("Keep");
+  await selectOption(page, dialog, "On violation", "Keep");
+  await selectOption(page, dialog, "Severity", "Error");
+  await expect(violation).toHaveText("Keep");
+  await selectOption(page, dialog, "On violation", "Use severity default");
+  await expect(violation).toHaveText("Quarantine");
+  await selectOption(page, dialog, "Severity", "Info");
   await selectOption(page, dialog, "On violation", "Drop");
+  await expect(
+    dialog.getByRole("combobox", { name: "JSON root type" }),
+  ).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 760 });
+  const body = dialog.locator(".quality-rule-scroll");
+  const configuration = dialog.getByRole("region", {
+    name: "Native JSON configuration",
+  });
+  const scrollsVertically = (locator: Locator) =>
+    locator.evaluate(
+      (element) => element.scrollHeight > element.clientHeight + 1,
+    );
+  const fieldsHeight = await configuration.evaluate(
+    (element) => element.clientHeight,
+  );
+  await expect.poll(() => scrollsVertically(body)).toBe(false);
+
   await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
   const raw = dialog.getByLabel("Native JSON", { exact: true });
+  await expect(raw).toHaveValue("{}");
+  await expect
+    .poll(() => configuration.evaluate((element) => element.clientHeight))
+    .toBeLessThanOrEqual(fieldsHeight);
+  await expect.poll(() => scrollsVertically(raw)).toBe(false);
+  await expect.poll(() => scrollsVertically(body)).toBe(false);
+
+  const emptyHeight = await raw.evaluate((element) => element.clientHeight);
+  const jsonWithItems = (count: number) =>
+    JSON.stringify(
+      { items: Array.from({ length: count }, (_, i) => i) },
+      null,
+      2,
+    );
+  await raw.fill(jsonWithItems(6));
+  await expect
+    .poll(() => raw.evaluate((element) => element.clientHeight))
+    .toBeGreaterThan(emptyHeight);
+  await expect.poll(() => scrollsVertically(raw)).toBe(false);
+  await raw.fill(jsonWithItems(80));
+  await expect.poll(() => scrollsVertically(raw)).toBe(true);
+  await raw.fill("{}");
+  await expect.poll(() => scrollsVertically(body)).toBe(false);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  await raw.fill("[{}]");
+  await expect(
+    dialog.getByText("Native JSON must be an object at the root.", {
+      exact: true,
+    }),
+  ).toBeVisible();
   for (const invalid of [
     "{",
     "null",
     "3",
+    "[]",
     '{"limit":9007199254740993}',
-    "[1e400]",
-    "[1e-400]",
-    "[1.0000000000000001]",
+    '{"items":[1e400]}',
+    '{"items":[1e-400]}',
+    '{"items":[1.0000000000000001]}',
   ]) {
     await raw.fill(invalid);
     await expect(
@@ -223,15 +313,29 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
     ).toBeDisabled();
     await expect(dialog.getByRole("tab", { name: "Fields" })).toBeDisabled();
   }
-  const value = [null, 2.5, { data: [true, "secret value"] }];
-  await raw.fill(JSON.stringify(value));
+  const nested = { data: [true, "secret value"] };
+  await raw.fill(JSON.stringify({ items: [null, 2.5, nested] }));
   await dialog.getByRole("tab", { name: "Fields" }).click();
-  await expect(
-    dialog.getByRole("combobox", { name: "JSON root type" }),
-  ).toHaveText("Array");
-  await dialog.getByLabel("Value for [1]", { exact: true }).fill("3.5");
+  await dialog.getByLabel("Value for items[1]", { exact: true }).fill("3.5");
+  await dialog
+    .getByRole("button", { name: "Duplicate items[2]", exact: true })
+    .click();
+  await dialog
+    .getByLabel("Value for items[3].data[1]", { exact: true })
+    .fill("copy");
+  await dialog
+    .getByRole("button", { name: "Move items[3] up", exact: true })
+    .click();
+  await dialog
+    .getByRole("button", { name: "Remove items[0]", exact: true })
+    .click();
+  await dialog
+    .getByRole("button", { name: "Add item to items", exact: true })
+    .click();
+  const value = { items: [3.5, { data: [true, "copy"] }, nested, ""] };
+  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
+  expect(JSON.parse(await raw.inputValue())).toEqual(value);
   await saveCheck(dialog);
-  value[1] = 3.5;
   await expect
     .poll(() => readCheck("native_roundtrip"))
     .toMatchObject({
@@ -244,13 +348,15 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
     name: "native_roundtrip",
     exact: true,
   });
+  await expect(card.getByText("Native", { exact: true })).toHaveClass(
+    /source-kind--external/,
+  );
   await expect(card).toContainText("Info");
   await expect(card).not.toContainText("secret value");
-  await page
-    .getByRole("button", { name: "Duplicate native_roundtrip", exact: true })
-    .click();
-  dialog = dialogNamed(page, "Add quality check");
-  await expect(dialog.getByLabel("Check ID")).toHaveValue("native_roundtrip_1");
+  dialog = await addCheck(page, "Native");
+  await dialog.getByLabel("Check ID").fill("native_yaml");
+  await selectOption(page, dialog, "On violation", "Drop");
+  await selectOption(page, dialog, "On violation", "Use severity default");
   await selectOption(page, dialog, "Native format", "YAML");
   const yaml = "custom: |\n  preserved indentation\n";
   await dialog.getByLabel("Native YAML", { exact: true }).fill(yaml);
@@ -259,16 +365,25 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
     .uncheck();
   await saveCheck(dialog);
   await expect
-    .poll(() => readCheck("native_roundtrip_1"))
+    .poll(() => readCheck("native_yaml"))
     .toMatchObject({
       enabled: false,
       definition: { type: "native", format: "yaml", value: yaml },
     });
+  expect(readCheck("native_yaml")).not.toHaveProperty("onViolation");
   await expect(
-    page.getByRole("article", { name: "native_roundtrip_1" }),
+    page.getByRole("article", { name: "native_yaml" }),
   ).toContainText("Disabled");
   await loadQuality(page);
-  dialog = await editCheck(page, "native_roundtrip_1");
+  dialog = await editCheck(page, "native_roundtrip");
+  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
+  expect(
+    JSON.parse(
+      await dialog.getByLabel("Native JSON", { exact: true }).inputValue(),
+    ),
+  ).toEqual(value);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  dialog = await editCheck(page, "native_yaml");
   await expect(dialog.getByLabel("Native YAML", { exact: true })).toHaveValue(
     yaml,
   );
@@ -277,11 +392,11 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
   await dialog.getByLabel("Native text", { exact: true }).fill(nativeText);
   await saveCheck(dialog);
   await expect
-    .poll(() => readCheck("native_roundtrip_1")?.definition)
+    .poll(() => readCheck("native_yaml")?.definition)
     .toEqual({ type: "native", format: "text", value: nativeText });
   await generateAndCompare(page);
   await deleteCheck(page, "native_roundtrip");
-  await deleteCheck(page, "native_roundtrip_1");
+  await deleteCheck(page, "native_yaml");
 });
 
 test("SQL definition and aggregate input stay in the detail dialog and autosave", async ({
@@ -310,11 +425,14 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
   await page.keyboard.press("Escape");
   const query =
     "SELECT COUNT(*) AS checked_rows, COUNT(Id) AS measured_value FROM {target}";
-  await dialog.getByLabel("SQL Query", { exact: true }).fill(query);
-  await dialog
-    .getByLabel("SQL Expression", { exact: true })
-    .fill("measured_value >= 0.95");
+  const sqlQuery = dialog.getByLabel("SQL query", { exact: true });
+  const newExpression = dialog.getByLabel("SQL expression", { exact: true });
+  await sqlQuery.fill(query);
+  const queryBox = await sqlQuery.boundingBox();
+  const expressionBox = await newExpression.boundingBox();
+  expect(queryBox && expressionBox && queryBox.y < expressionBox.y).toBe(true);
   await selectOption(page, dialog, "On empty input", "Report NO_DATA");
+  await newExpression.fill("measured_value >= 0.95");
   await saveCheck(dialog);
   await expect
     .poll(() => readCheck("id_completeness"))
@@ -331,25 +449,33 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
     name: "id_completeness",
     exact: true,
   });
+  await expect(card.getByText("SQL", { exact: true })).toHaveClass(
+    /source-kind--internal/,
+  );
   await expect(card).not.toContainText("measured_value");
   await expect(card).toContainText("Aggregate monitoring");
   dialog = await editCheck(page, "id_completeness");
+  const expression = dialog.getByLabel("SQL expression", { exact: true });
   await selectOption(page, dialog, "Definition", "Native");
+  await expect(expression).toHaveCount(0);
   await expect(
-    dialog.getByLabel("SQL Expression", { exact: true }),
+    dialog.getByRole("combobox", { name: "On violation" }),
   ).toHaveCount(0);
+  await expect(dialog.getByLabel("SQL query", { exact: true })).toHaveValue(
+    query,
+  );
   await selectOption(page, dialog, "Definition", "SQL expression");
-  await expect(
-    dialog.getByLabel("SQL Expression", { exact: true }),
-  ).toHaveValue("measured_value >= 0.95");
-  await dialog
-    .getByLabel("SQL Expression", { exact: true })
-    .fill("measured_value > 0");
+  await expect(expression).toHaveValue("measured_value >= 0.95");
+  await expression.fill("measured_value > 0");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(readCheck("id_completeness").definition.expression).toBe(
     "measured_value >= 0.95",
   );
-  await page.getByLabel("Maximum failure rate (%)").fill("-1");
+  const rate = page.getByRole("spinbutton", {
+    name: "Maximum failure rate (%)",
+    exact: true,
+  });
+  await rate.fill("-1");
   await page
     .getByRole("button", { name: "Toggle generator", exact: true })
     .click();
@@ -358,7 +484,7 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
     page.getByText("Resolve unsaved changes before generating."),
   ).toBeVisible();
   expect(readQuality().maxFailureRatePct).toBeUndefined();
-  await page.getByLabel("Maximum failure rate (%)").fill("5");
+  await rate.fill("5");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect.poll(() => readQuality().maxFailureRatePct).toBe(5);
   await expect
@@ -373,4 +499,59 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
     })
     .toEqual(readQuality());
   await deleteCheck(page, "id_completeness");
+});
+
+test("the Quality gate stays below long check lists and saves the optional limit", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 720 });
+  await openQuality(page, "GateProbe");
+  const gate = page.getByRole("region", { name: "Quality gate", exact: true });
+  const rate = gate.getByRole("spinbutton", {
+    name: "Maximum failure rate (%)",
+    exact: true,
+  });
+  const first = page.getByRole("article", { name: "probe_0", exact: true });
+  const last = page.getByRole("article", { name: "probe_31", exact: true });
+  const scrollPane = page.locator(".panel__body--entity-editor");
+
+  await expect(rate).toHaveAccessibleDescription("No limit set");
+  await expect(first).toBeInViewport();
+  await expect(gate).toBeInViewport({ ratio: 1 });
+  const gateBox = await gate.boundingBox();
+  const paneBox = await scrollPane.boundingBox();
+  expect(
+    gateBox && paneBox && gateBox.y >= paneBox.y + paneBox.height - 1,
+  ).toBe(true);
+
+  await scrollPane.evaluate((panel) => {
+    panel.scrollTop = panel.scrollHeight;
+  });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(first).not.toBeInViewport();
+  await expect(gate).toBeInViewport({ ratio: 1 });
+  expect(await gate.boundingBox()).toEqual(gateBox);
+  await expect(
+    page.getByRole("button", { name: "Quality", exact: true }),
+  ).toBeInViewport();
+
+  await rate.fill("2.5");
+  await expect(rate).toHaveAccessibleDescription("Stops above 2.5%");
+  await rate.press("Tab");
+  await expect.poll(() => readQuality("GateProbe").maxFailureRatePct).toBe(2.5);
+
+  await rate.fill("0");
+  await expect(rate).toHaveAccessibleDescription("Stops on any error");
+  await rate.press("Tab");
+  await expect.poll(() => readQuality("GateProbe").maxFailureRatePct).toBe(0);
+
+  await loadQuality(page, "GateProbe");
+  await expect(rate).toHaveValue("0");
+  await rate.fill("");
+  await expect(rate).toHaveAccessibleDescription("No limit set");
+  await rate.press("Tab");
+  await expect
+    .poll(() => readQuality("GateProbe").maxFailureRatePct)
+    .toBeUndefined();
+  await expect.poll(() => readQuality("GateProbe").checks.length).toBe(32);
 });

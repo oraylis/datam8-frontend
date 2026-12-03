@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Copy,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import {
 import { IconBtn } from "../common/IconBtn";
 import {
   changeArgumentType,
+  duplicateArgument,
   newArgument,
   type ArgumentEntry,
   type ArgumentType,
@@ -70,7 +72,13 @@ function ArgumentRows({
           );
         return (
           <div className="quality-argument" key={entry.id}>
-            <div className="quality-argument-row">
+            <div
+              className={
+                array
+                  ? "quality-argument-row quality-argument-row--array"
+                  : "quality-argument-row"
+              }
+            >
               <div className="quality-argument-name">
                 {container ? (
                   <IconBtn
@@ -191,6 +199,18 @@ function ArgumentRows({
                     >
                       <ArrowDown size={13} />
                     </IconBtn>
+                    <IconBtn
+                      aria-label={`Duplicate ${path}`}
+                      onClick={() =>
+                        onChange([
+                          ...entries.slice(0, index + 1),
+                          duplicateArgument(entry),
+                          ...entries.slice(index + 1),
+                        ])
+                      }
+                    >
+                      <Copy size={13} />
+                    </IconBtn>
                   </>
                 )}
                 <IconBtn
@@ -224,9 +244,7 @@ function ArgumentRows({
       >
         <Plus size={14} />
         {array
-          ? parent
-            ? `Add item to ${parent}`
-            : "Add item"
+          ? `Add item to ${parent}`
           : parent
             ? `Add field to ${parent}`
             : "Add field"}
@@ -236,8 +254,6 @@ function ArgumentRows({
 }
 
 export function QualityJsonEditor({
-  root,
-  onRootChange,
   entries,
   onEntriesChange,
   json,
@@ -246,8 +262,6 @@ export function QualityJsonEditor({
   onModeChange,
   canSwitch,
 }: {
-  root: "object" | "array";
-  onRootChange: (root: "object" | "array") => void;
   entries: ArgumentEntry[];
   onEntriesChange: (entries: ArgumentEntry[]) => void;
   json: string;
@@ -263,7 +277,7 @@ export function QualityJsonEditor({
     >
       <div className="quality-section-heading">
         <div>
-          <h3>Configuration</h3>
+          <h3>Configuration *</h3>
         </div>
         <Tabs
           value={mode}
@@ -285,42 +299,25 @@ export function QualityJsonEditor({
       {mode === "json" ? (
         <Textarea
           aria-label="Native JSON"
+          rows={4}
           spellCheck={false}
           className="quality-json-editor font-mono"
           value={json}
           onChange={(event) => onJsonChange(event.target.value)}
         />
       ) : (
-        <>
-          <div className="quality-json-root">
-            <FormSelect
-              aria-label="JSON root type"
-              value={root}
-              disabled={entries.length > 0}
-              options={[
-                { value: "object", label: "Object" },
-                { value: "array", label: "Array" },
-              ]}
-              onChange={(value) => onRootChange(value as "object" | "array")}
-            />
+        <div className="quality-argument-table">
+          <div className="quality-argument-head">
+            <span>Name</span>
+            <span>Type</span>
+            <span>Value</span>
+            <span />
           </div>
-          <div className="quality-argument-table">
-            <div className="quality-argument-head">
-              <span>{root === "array" ? "Item" : "Name"}</span>
-              <span>Type</span>
-              <span>Value</span>
-              <span />
-            </div>
-            {!entries.length && (
-              <p className="quality-empty-arguments">This {root} is empty.</p>
-            )}
-            <ArgumentRows
-              entries={entries}
-              onChange={onEntriesChange}
-              array={root === "array"}
-            />
-          </div>
-        </>
+          {!entries.length && (
+            <p className="quality-empty-arguments">This object is empty.</p>
+          )}
+          <ArgumentRows entries={entries} onChange={onEntriesChange} />
+        </div>
       )}
     </section>
   );

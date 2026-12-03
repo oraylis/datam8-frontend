@@ -49,11 +49,17 @@ export function argumentEntry(
 }
 
 export function argumentEntries(
-  value: Record<string, unknown> | unknown[],
+  value: Record<string, unknown>,
 ): ArgumentEntry[] {
-  if (Array.isArray(value))
-    return value.map((item, index) => argumentEntry(String(index), item));
   return Object.entries(value).map(([name, item]) => argumentEntry(name, item));
+}
+
+export function duplicateArgument(entry: ArgumentEntry): ArgumentEntry {
+  return {
+    ...entry,
+    id: crypto.randomUUID(),
+    children: entry.children.map(duplicateArgument),
+  };
 }
 
 export function newArgument(

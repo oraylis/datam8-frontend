@@ -61,15 +61,21 @@ blocks persistence; generation flushes editor saves first. Backend validation is
 canonical; see the [contract](../../../../../submodules/datam8-generator/docs/backend-contract.md#entity-quality-requirements).
 
 The overview reuses the Relationships card layout for each check's ID,
-description, type, execution, severity and enabled state. Edit, duplicate and
-delete use the shared icon actions. The full definition is in the detail dialog.
+description, type, execution, severity and enabled state. Edit and delete use
+the shared icon actions. The full definition is in the detail dialog.
 
 Choose SQL or Native in the dialog. SQL uses a text editor with an optional
-dialect. Native supports JSON objects and arrays in structured and raw views,
-plus YAML and text editors. The JSON editor blocks numbers that JavaScript
-would round and preserves nested values when switching views. Enforcement
-shows the effective violation action when no override is set. Monitoring can
-add aggregate SQL input. All fields save through the existing autosave queue.
+dialect. Native JSON uses one object per check in both structured and raw views.
+Fields can contain nested objects and arrays. Native also supports YAML and
+text editors. The JSON editor blocks numbers that JavaScript
+would round and preserves nested values when switching views. For enforcement,
+the violation action sits next to severity and shows the effective action when
+it follows the severity default. Monitoring can add aggregate SQL input before
+the rule definition. All fields save through the existing autosave queue.
+
+The Quality gate stays at the bottom of the tab while the check list scrolls.
+Clearing the maximum failure rate removes the limit. A limit of 0% stops
+dependent processing when any row fails an enforcement check with error severity.
 
 See the sample's
 [Quality reference](https://github.com/oraylis/datam8-sample-solution/blob/feature/quality-framework/generate/databricks-lake/quality.md)

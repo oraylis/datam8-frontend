@@ -81,7 +81,7 @@ export function SolutionSettingsFields({
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <h4 id={`${targetId}-title`} className="section-title source-title">{name}</h4>
-                  {target.isDefault ? <Badge>Default</Badge> : null}
+                  {target.isDefault ? <Badge variant="secondary">Default</Badge> : null}
                 </div>
                 <div className="actions actions--tight shrink-0">
                   <IconBtn

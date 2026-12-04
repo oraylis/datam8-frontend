@@ -79,6 +79,10 @@ test.beforeAll(async () => {
     properties: [],
     transformations: [{ stepNo: 1, name: "existing", kind: "builtin" }],
   });
+  writeJson("Model/Core/FunctionCreateEntity.json", {
+    ...readJson("Model/Core/Customer.json"), id: 13, name: "FunctionCreateEntity",
+    properties: [], transformations: [],
+  });
   writeFileSync(path.join(root, "Model/Core/existing.py"), "# keep existing content", "utf8");
   server = spawn(python, [
     "-u", "-m", "datam8", "serve", "--host", "127.0.0.1", "--port", "0", "--solution", path.join(root, "TestSolution.dm8s"),
@@ -147,6 +151,50 @@ async function openFixture(page: Page) {
   await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
   return { serverErrors, pageErrors };
 }
+
+test("solution settings save generator targets through the backend and reopen with the saved values", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.desktop = {
+      solution: {
+        onOpenSettings: (callback) => {
+          window.addEventListener("test-open-settings", callback);
+          return () => window.removeEventListener("test-open-settings", callback);
+        },
+      },
+    };
+  });
+  const { serverErrors, pageErrors } = await openFixture(page);
+  const open = () => page.evaluate(() => window.dispatchEvent(new Event("test-open-settings")));
+  const dialog = page.getByRole("dialog", { name: "Solution settings" });
+  const original = readJson("TestSolution.dm8s");
+  const originalTarget = original.generatorTargets[0];
+  await open();
+  await expect(dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` })).toBeDisabled();
+  await expect(dialog.getByRole("article", { name: originalTarget.name }).getByLabel("Source path")).toBeEditable();
+  await dialog.getByRole("button", { name: "Add target" }).click();
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true }).last();
+  await expect(name).toBeFocused();
+  await name.clear();
+  await name.pressSequentially("reporting");
+  await expect(name).toHaveValue("reporting");
+  await dialog.getByRole("radio", { name: "Default target" }).last().check();
+  await dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` }).click();
+  await expect(dialog.getByRole("radio", { name: "Default target" })).toBeChecked();
+  await dialog.getByRole("article", { name: "reporting" }).getByLabel("Output path").fill("reports");
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect(dialog).toBeHidden();
+  expect(readJson("TestSolution.dm8s")).toMatchObject({
+    generatorTargets: [{ name: "reporting", isDefault: true, sourcePath: "generate", outputPath: "reports" }],
+  });
+  await open();
+  await expect(dialog.getByRole("article", { name: "reporting" }).getByLabel("Output path")).toHaveValue("reports");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(serverErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  writeFileSync(path.join(root, "TestSolution.dm8s"), JSON.stringify(original), "utf8");
+  const reload = await page.request.post(`${baseUrl}/model/reload`);
+  expect(reload.ok()).toBe(true);
+});
 
 for (const scenario of [
   { kind: "propertyValues", title: "Selected Values", file: "Base/Custom/SelectedValues.json", name: "Value1", label: "Value Name *" },
@@ -322,9 +370,13 @@ test("entity rename retains functions and entity deletion removes them with a re
     expect((await loaded.json()).item.source_code).toBe(original);
     await page.getByRole("button", { name: renamed, exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: /^Delete/ }).click();
+    const saved = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/model/save" && response.request().method() === "POST",
+    );
     await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
-    await expect.poll(() => existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(false);
-    await expect.poll(() => existsSync(functionFile)).toBe(false);
+    expect((await saved).ok()).toBe(true);
+    expect(existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(false);
+    expect(existsSync(functionFile)).toBe(false);
     if (id === 11) expect(existsSync(path.dirname(functionFile))).toBe(false);
     const reloadedAfterDelete = page.waitForResponse((response) => new URL(response.url()).pathname === "/solution/full" && response.ok());
     await page.getByRole("button", { name: "Reload", exact: true }).first().click();
@@ -336,21 +388,19 @@ test("entity rename retains functions and entity deletion removes them with a re
   expect(pageErrors).toEqual([]);
 });
 
-test("failed function creation leaves the transformation and existing file unchanged", async ({ page }) => {
+test("failed API function creation leaves the transformation and existing file unchanged", async ({ page }) => {
   const { serverErrors, pageErrors } = await openFixture(page);
   const entityFile = path.join(root, "Model/Core/CreationEntity.json");
   const original = readFileSync(entityFile, "utf8");
   let attempts = 0;
-  // Exercise the renderer's IPC rejection handling; the Desktop test covers real disk IPC.
-  await page.exposeFunction("testFunctionCreate", () => {
-    attempts += 1;
-    throw new Error("Function source already exists. Choose another name.");
-  });
-  await page.evaluate(() => {
-    Object.defineProperty(window, "desktop", {
-      value: { isElectron: true, solution: { saveFunctionSource: (window as unknown as { testFunctionCreate: () => Promise<void> }).testFunctionCreate } },
-      configurable: true,
-    });
+  await page.route("**/functions/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST" && /^\/functions\/\d+$/.test(url.pathname)) {
+      attempts += 1;
+      await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ message: "Function source already exists. Choose another name." }) });
+    } else {
+      await route.continue();
+    }
   });
   await page.getByRole("button", { name: "CreationEntity", exact: true }).click();
   await page.getByRole("button", { name: "Transformations", exact: true }).click();
@@ -363,6 +413,39 @@ test("failed function creation leaves the transformation and existing file uncha
   await page.getByRole("button", { name: "Customer", exact: true }).first().click();
   expect(readFileSync(entityFile, "utf8")).toBe(original);
   expect(readFileSync(path.join(root, "Model/Core/existing.py"), "utf8")).toBe("# keep existing content");
+  expect(serverErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("function creation and deletion use the backend API", async ({ page }) => {
+  const { serverErrors, pageErrors } = await openFixture(page);
+  await page.getByRole("button", { name: "FunctionCreateEntity", exact: true }).click();
+  await page.getByRole("button", { name: "Transformations", exact: true }).click();
+  await page.getByRole("button", { name: "Add Step", exact: true }).click();
+
+  const createRequest = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/functions/13");
+  const row = page.locator(".value-row").last();
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: "function", exact: true }).click();
+  const create = await createRequest;
+  expect(create.postDataJSON()).toMatchObject({ stepNo: 1, name: "Step1", source: "Step1.py", sourceCode: "" });
+
+  const sourceFile = path.join(root, "Model/Core/Step1.py");
+  const transformations = () => {
+    try {
+      return readJson("Model/Core/FunctionCreateEntity.json").transformations;
+    } catch {
+      return undefined;
+    }
+  };
+  await expect.poll(() => existsSync(sourceFile)).toBe(true);
+  await expect.poll(() => transformations()?.[0]?.kind).toBe("function");
+
+  const deleteRequest = page.waitForRequest((request) => request.method() === "DELETE" && new URL(request.url()).pathname === "/functions/13/1");
+  await row.getByTitle("Remove").click();
+  await deleteRequest;
+  await expect.poll(() => existsSync(sourceFile)).toBe(false);
+  await expect.poll(() => transformations()).toEqual([]);
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

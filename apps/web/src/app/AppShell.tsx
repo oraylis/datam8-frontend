@@ -21,9 +21,12 @@ import { GeneratorPanel } from "../features/generator/GeneratorPanel";
 import { RefreshSchemasDialog } from "../features/model/components/workspace/base-editor/RefreshSchemasDialog";
 import { SolutionDialog } from "./SolutionDialog";
 import { SolutionLoadingDialog } from "./SolutionLoadingDialog";
+import { SolutionSettingsDialog } from "../features/solution/SolutionSettingsDialog";
+import type { SolutionSettingsValues } from "../features/solution/SolutionSettingsFields";
+import { requestBackendApi } from "../shared/api/backendClient";
 import { CreateModelEntityWizard } from "../features/model/components/CreateModelEntityWizard";
 import { MoveEntitiesDialog } from "../features/model/components/MoveEntitiesDialog";
-import { NewProjectDialog } from "./NewProjectDialog";
+import { NewSolutionDialog } from "./NewSolutionDialog";
 import { WindowsTitleBar } from "./WindowsTitleBar";
 import { DeveloperTools } from "../features/developer/DeveloperTools";
 import { useDesktopUpdates } from "../features/updates/useDesktopUpdates";
@@ -275,7 +278,8 @@ export function AppShell() {
     loadSolution,
   } = useSolution();
   const [appMode, setAppMode] = useState<RuntimeAppMode>(config.mode);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newSolutionOpen, setNewSolutionOpen] = useState(false);
+  const [solutionSettingsOpen, setSolutionSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   const [moveTargets, setMoveTargets] = useState<string[]>([]);
@@ -289,7 +293,6 @@ export function AppShell() {
     itemName: string;
     token: number;
   } | null>(null);
-  const [projectRootHint, setProjectRootHint] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const appRootRef = useRef<HTMLDivElement | null>(null);
   const entityPersistRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -446,21 +449,6 @@ export function AppShell() {
   }, [error, showAppError]);
 
   useEffect(() => {
-    const stored = localStorage.getItem("dm8_solution_path");
-    if (stored) {
-      const parts = stored.split(/[\\/]/).slice(0, -1);
-      setProjectRootHint(parts.join("/"));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (solutionPath) {
-      const parts = solutionPath.split(/[\\/]/).slice(0, -1);
-      setProjectRootHint(parts.join("/"));
-    }
-  }, [solutionPath]);
-
-  useEffect(() => {
     if (!window.desktop?.isElectron || !window.desktop?.window?.setSolutionPath) return;
     void window.desktop.window.setSolutionPath(solutionPath || null);
   }, [solutionPath]);
@@ -477,7 +465,7 @@ export function AppShell() {
   const applyLoadedSolution = useCallback(
     (
       result?: { modelEntities: ModelEntity[]; baseEntities: BaseEntity[]; folderEntities?: FolderEntity[] } | null,
-      options?: { resetWorkspace?: boolean },
+      options?: { resetWorkspace?: boolean; keepFolderSelection?: boolean },
     ) => {
       if (!result) return;
       if (options?.resetWorkspace) {
@@ -494,7 +482,7 @@ export function AppShell() {
       patchedBasePayloadRef.current.clear();
       patchedBaseInFlightRef.current.clear();
       setBaseItemSelectionRequest(null);
-      setSelectedFolderPath(null);
+      if (!options?.keepFolderSelection) setSelectedFolderPath(null);
     },
     [clearAllDrafts, closeAllTabs, setBaseEntities, setFolderEntities, setModelEntities, setSelectedFolderPath],
   );
@@ -860,14 +848,14 @@ export function AppShell() {
     [browserLike, electronLike, pickElectronSolution, serverDialog, setPickerInput, setPickerOpen],
   );
 
-  const handleProjectCreated = useCallback(
+  const handleSolutionCreated = useCallback(
     async (createdSolutionPath: string) => {
       const result = await loadSolution({ kind: electronLike ? "electron-path" : "server-path", path: createdSolutionPath });
       if (!result) {
         throw new Error("Failed to load created solution");
       }
       applyLoadedSolution(result, { resetWorkspace: true });
-      setNewProjectOpen(false);
+      setNewSolutionOpen(false);
     },
     [applyLoadedSolution, loadSolution, electronLike],
   );
@@ -1759,11 +1747,29 @@ export function AppShell() {
   }, [flushPatchedBaseAutosave]);
   useEffect(() => {
     beforeLoad.current = async () => {
+      if (solutionSettingsOpen) throw new Error("Close Solution settings before opening another solution.");
       if (workspaceSnapshotRef.current.generatorRunning) throw new Error("Wait for generation to finish before opening another solution.");
       if (!await persistWorkspaceEdits()) throw new Error("Some changes are still unsaved. Save them before opening another solution.");
     };
     return () => { beforeLoad.current = null; };
-  }, [beforeLoad, persistWorkspaceEdits]);
+  }, [beforeLoad, persistWorkspaceEdits, solutionSettingsOpen]);
+  const saveSolutionSettings = async (settings: SolutionSettingsValues) => {
+    if (workspaceSnapshotRef.current.generatorRunning || workspaceSnapshotRef.current.solutionLoading) {
+      throw new Error("Wait for generation or solution loading to finish.");
+    }
+    if (!await persistWorkspaceEdits()) {
+      throw new Error("Some editor changes are still unsaved. Resolve them before saving solution settings.");
+    }
+    await requestBackendApi("/solution", { method: "PATCH", body: settings });
+    try {
+      const refreshed = await refreshSolution();
+      applyLoadedSolution(refreshed, { keepFolderSelection: refreshed.solution.modelPath === solution?.modelPath });
+      void refreshConnectorCatalog();
+      showSaveNotification("saved");
+    } catch (error) {
+      throw new Error(`Settings were saved, but the workspace could not be refreshed. ${(error as Error).message}`);
+    }
+  };
   const updateStatus = useDesktopUpdates(async () => {
     const snapshot = workspaceSnapshotRef.current;
     if (snapshot.generatorRunning || snapshot.solutionLoading) return { ok: false, reason: "Wait for generation or solution loading to finish." };
@@ -1774,7 +1780,7 @@ export function AppShell() {
     return { ok: true };
   });
   const handleReload = useCallback(async (force = false) => {
-    if (!solution && !force) return;
+    if (solutionSettingsOpen || (!solution && !force)) return;
     if (hasAnyDirty) {
       const proceed = await confirm({
         title: "Reload solution?",
@@ -1831,9 +1837,13 @@ export function AppShell() {
     } catch (err) {
       showAppError("Reload failed", (err as Error).message);
     }
-  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution]);
+  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution, solutionSettingsOpen]);
 
   useEffect(() => window.desktop?.solution?.onReload?.((force) => { void handleReload(force); }), [handleReload]);
+
+  useEffect(() => window.desktop?.solution?.onOpenSettings?.(() => {
+    if (solution && !solutionLoading && !newSolutionOpen) setSolutionSettingsOpen(true);
+  }), [newSolutionOpen, solution, solutionLoading]);
 
   const activeTabId =
     activeWorkTab?.startsWith("base:")
@@ -2157,7 +2167,7 @@ export function AppShell() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (appRootRef.current?.inert) return;
+      if (appRootRef.current?.inert || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -2179,7 +2189,7 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", handler);
   }, [handleDuplicate, handleDelete]);
 
-  const dialogOpen = serverDialog && (pickerOpen || (!solution && !newProjectOpen));
+  const dialogOpen = serverDialog && (pickerOpen || (!solution && !newSolutionOpen));
 
   return (
     <div
@@ -2211,12 +2221,18 @@ export function AppShell() {
           applyLoadedSolution({ modelEntities: model, baseEntities: base, folderEntities: folders }, { resetWorkspace: true });
         }}
       />
-      <NewProjectDialog
-        open={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
-        onCreated={handleProjectCreated}
-        defaultProjectRoot={projectRootHint}
+      <NewSolutionDialog
+        open={newSolutionOpen}
+        onClose={() => setNewSolutionOpen(false)}
+        onCreated={handleSolutionCreated}
       />
+      {solutionSettingsOpen && solution ? (
+        <SolutionSettingsDialog
+          solution={solution}
+          onClose={() => setSolutionSettingsOpen(false)}
+          onSave={saveSolutionSettings}
+        />
+      ) : null}
       <CreateModelEntityWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
@@ -2326,7 +2342,7 @@ export function AppShell() {
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((open) => !open)}
             onResizeStart={startResize}
-            onNew={() => setNewProjectOpen(true)}
+            onNew={() => setNewSolutionOpen(true)}
             onOpen={() => {
               void triggerSolutionSelect(false);
             }}

@@ -269,7 +269,8 @@
   background: transparent;
 }
 
-.editor-panel .panel__body .source-block {
+.editor-panel .panel__body .source-block,
+.codex-dialog .solution-target-card {
   border-color: var(--editor-form-border);
   background: var(--editor-form-surface-subtle);
   box-shadow: none;
@@ -533,6 +534,7 @@
 
 .dark .editor-panel .panel__body .table,
 .dark .editor-panel .panel__body .source-block,
+.dark .codex-dialog .solution-target-card,
 .dark .editor-panel .panel__body .form-shell,
 .dark .editor-panel .panel__body .form-shell--identity,
 .dark .editor-panel .panel__body .form-shell--modules,

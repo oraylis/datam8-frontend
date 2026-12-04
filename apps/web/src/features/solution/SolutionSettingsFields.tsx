@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef } from "react";
-import { Button, Input, Label } from "@datam8/ui";
-import { Plus, Trash2 } from "lucide-react";
+import { useId, useLayoutEffect, useState } from "react";
+import { Badge, Button, Input, Label } from "@datam8/ui";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { IconBtn } from "../model/components/workspace/common/IconBtn";
 import type { Solution } from "./solution-types";
 
 export type SolutionSettingsValues = Pick<Solution, "basePath" | "modelPath" | "pluginsPath" | "diagramPath" | "generatorTargets">;
@@ -15,12 +16,11 @@ export function SolutionSettingsFields({
   disabled?: boolean;
 }) {
   const id = useId();
-  const addedTargetIndex = useRef<number | null>(null);
+  const [editingTargetIndex, setEditingTargetIndex] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (addedTargetIndex.current === null) return;
-    document.getElementById(`${id}-target-${addedTargetIndex.current}-name`)?.focus();
-    addedTargetIndex.current = null;
-  }, [id, value.generatorTargets.length]);
+    if (editingTargetIndex === null) return;
+    document.getElementById(`${id}-target-${editingTargetIndex}-name`)?.focus();
+  }, [id, editingTargetIndex]);
   const update = (patch: Partial<SolutionSettingsValues>) => onChange({ ...value, ...patch });
   const updateTarget = (index: number, patch: Partial<Solution["generatorTargets"][number]>) => {
     update({ generatorTargets: value.generatorTargets.map((target, i) => i === index ? { ...target, ...patch } : target) });
@@ -29,7 +29,7 @@ export function SolutionSettingsFields({
     const names = new Set(value.generatorTargets.map((target) => target.name));
     let name = "target";
     for (let suffix = 2; names.has(name); suffix++) name = `target-${suffix}`;
-    addedTargetIndex.current = value.generatorTargets.length;
+    setEditingTargetIndex(value.generatorTargets.length);
     update({
       generatorTargets: [...value.generatorTargets, {
         name,
@@ -38,6 +38,16 @@ export function SolutionSettingsFields({
         outputPath: "output",
       }],
     });
+  };
+  const removeTarget = (index: number) => {
+    const generatorTargets = value.generatorTargets.filter((_, i) => i !== index);
+    if (!generatorTargets.length) return;
+    if (!generatorTargets.some((item) => item.isDefault)) {
+      generatorTargets[0] = { ...generatorTargets[0], isDefault: true };
+    }
+    if (editingTargetIndex === index) setEditingTargetIndex(null);
+    if (editingTargetIndex !== null && editingTargetIndex > index) setEditingTargetIndex(editingTargetIndex - 1);
+    update({ generatorTargets });
   };
 
   return (
@@ -49,7 +59,7 @@ export function SolutionSettingsFields({
         <SettingInput id={`${id}-diagram-path`} label="Diagram path (optional)" value={value.diagramPath || ""} onChange={(diagramPath) => update({ diagramPath })} />
       </div>
 
-      <section aria-labelledby={`${id}-targets-title`}>
+      <section className="space-y-3" aria-labelledby={`${id}-targets-title`}>
         <div className="flex items-center justify-between gap-3">
           <h3 id={`${id}-targets-title`} className="text-sm font-semibold">Generator targets</h3>
           <Button
@@ -62,44 +72,74 @@ export function SolutionSettingsFields({
             Add target
           </Button>
         </div>
-        {value.generatorTargets.map((target, index) => (
-          <div key={index} className="mt-3 grid gap-x-4 gap-y-2 border-t border-border pt-3 sm:grid-cols-2">
-            <SettingInput id={`${id}-target-${index}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
-            <SettingInput id={`${id}-target-${index}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
-            <SettingInput id={`${id}-target-${index}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
-            <div className="flex items-center justify-between gap-3 self-end">
-              <Label className="flex h-9 items-center gap-2">
-                <input
-                  type="radio"
-                  name={`${id}-default-target`}
-                  className="accent-primary"
-                  checked={!!target.isDefault}
-                  onChange={() => {
-                    const generatorTargets = value.generatorTargets.map((item, i) => ({ ...item, isDefault: i === index }));
-                    update({ generatorTargets });
-                  }}
-                />
-                Default target
-              </Label>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                aria-label={`Remove target ${target.name || index + 1}`}
-                title={value.generatorTargets.length === 1 ? "At least one target is required" : "Remove target"}
-                disabled={value.generatorTargets.length === 1}
-                onClick={() => {
-                  const generatorTargets = value.generatorTargets.filter((_, i) => i !== index);
-                  if (!generatorTargets.some((item) => item.isDefault)) generatorTargets[0] = { ...generatorTargets[0], isDefault: true };
-                  update({ generatorTargets });
-                }}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-        ))}
+        {value.generatorTargets.map((target, index) => {
+          const targetId = `${id}-target-${index}`;
+          const name = target.name.trim() || `Target ${index + 1}`;
+          const editing = editingTargetIndex === index;
+          return (
+            <article key={index} className="source-block solution-target-card" aria-labelledby={`${targetId}-title`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <h4 id={`${targetId}-title`} className="section-title source-title">{name}</h4>
+                  {target.isDefault ? <Badge>Default</Badge> : null}
+                </div>
+                <div className="actions actions--tight shrink-0">
+                  <IconBtn
+                    type="button"
+                    title={editing ? "Done editing" : "Edit target"}
+                    aria-label={editing ? `Done editing target ${name}` : `Edit target ${name}`}
+                    aria-expanded={editing}
+                    aria-controls={`${targetId}-details`}
+                    onClick={() => setEditingTargetIndex(editing ? null : index)}
+                  >
+                    {editing ? <Check className="h-4 w-4" aria-hidden="true" /> : <Pencil className="h-4 w-4" aria-hidden="true" />}
+                  </IconBtn>
+                  <IconBtn
+                    type="button"
+                    title={value.generatorTargets.length === 1 ? "At least one target is required" : "Remove target"}
+                    aria-label={`Remove target ${name}`}
+                    disabled={value.generatorTargets.length === 1}
+                    onClick={() => removeTarget(index)}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </IconBtn>
+                </div>
+              </div>
+              <div id={`${targetId}-details`} className="mt-2">
+                {editing ? (
+                  <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                    <SettingInput id={`${targetId}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
+                    <Label className="flex h-9 items-center gap-2 self-end">
+                      <input
+                        type="radio"
+                        name={`${id}-default-target`}
+                        className="accent-primary"
+                        checked={!!target.isDefault}
+                        onChange={() => update({
+                          generatorTargets: value.generatorTargets.map((item, i) => ({ ...item, isDefault: i === index })),
+                        })}
+                      />
+                      Default target
+                    </Label>
+                    <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
+                    <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
+                  </div>
+                ) : (
+                  <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">Source path</dt>
+                      <dd className="[overflow-wrap:anywhere]">{target.sourcePath || "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">Output path</dt>
+                      <dd className="[overflow-wrap:anywhere]">{target.outputPath || "—"}</dd>
+                    </div>
+                  </dl>
+                )}
+              </div>
+            </article>
+          );
+        })}
       </section>
     </fieldset>
   );

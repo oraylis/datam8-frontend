@@ -179,13 +179,15 @@ test("solution settings save generator targets through the backend and reopen wi
   await dialog.getByRole("radio", { name: "Default target" }).last().check();
   await dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` }).click();
   await expect(dialog.getByRole("radio", { name: "Default target" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Done editing target reporting" }).click();
+  await expect(dialog.getByRole("article", { name: "reporting" }).getByText("Default", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Save settings" }).click();
   await expect(dialog).toBeHidden();
   expect(readJson("TestSolution.dm8s")).toMatchObject({
     generatorTargets: [{ name: "reporting", isDefault: true, sourcePath: "generate", outputPath: "output" }],
   });
   await open();
-  await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("reporting");
+  await expect(dialog.getByRole("article", { name: "reporting" })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);

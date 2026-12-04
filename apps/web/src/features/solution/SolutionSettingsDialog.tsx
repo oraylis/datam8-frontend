@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@datam8/ui";
+import { BackendApiError } from "../../shared/api/backendClient";
 import { deepEqual } from "../../shared/utils/deepEqual";
 import { SolutionSettingsFields, type SolutionSettingsValues } from "./SolutionSettingsFields";
 import type { Solution } from "./solution-types";
@@ -28,7 +29,11 @@ export function SolutionSettingsDialog({
       await onSave({ ...settings, diagramPath: settings.diagramPath?.trim() || null });
       onClose();
     } catch (err) {
-      setError((err as Error).message || "Failed to save solution settings.");
+      if (err instanceof BackendApiError && err.status === 405) {
+        setError("The running backend cannot save solution settings. Restart DataM8 with CLI 2.2.0 or later.");
+      } else {
+        setError((err as Error).message || "Failed to save solution settings.");
+      }
     } finally {
       setSaving(false);
     }

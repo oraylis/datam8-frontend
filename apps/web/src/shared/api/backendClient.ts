@@ -1,6 +1,12 @@
 import { apiBase } from "../../config";
 import { readBackendErrorMessage } from "./errorMessage";
 
+export class BackendApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function requestBackendApi<T = unknown>(
   path: string,
   init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
@@ -20,7 +26,7 @@ export async function requestBackendApi<T = unknown>(
     }
   }
   if (!response.ok) {
-    throw new Error(readBackendErrorMessage(payload, `Backend request failed (${response.status})`));
+    throw new BackendApiError(readBackendErrorMessage(payload, `Backend request failed (${response.status})`), response.status);
   }
   return payload as T;
 }

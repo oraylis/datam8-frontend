@@ -157,8 +157,12 @@ test("new solution wizard exposes editable solution settings", async ({ page }) 
   await expect(page.getByLabel("Base path")).toHaveValue("base");
   await expect(page.getByLabel("Model path")).toHaveValue("model");
   await expect(page.getByLabel("Plugins path")).toHaveValue("plugins");
-  await expect(page.getByLabel("Source path")).toHaveValue("generate");
-  await expect(page.getByLabel("Output path")).toHaveValue("output");
+  const target = page.getByRole("article", { name: "default", exact: true });
+  await expect(target.getByText("generate", { exact: true })).toBeVisible();
+  await expect(target.getByText("output", { exact: true })).toBeVisible();
+  await target.getByRole("button", { name: "Edit target default" }).click();
+  await expect(target.getByLabel("Source path")).toHaveValue("generate");
+  await expect(target.getByLabel("Output path")).toHaveValue("output");
   await expect(page.getByRole("button", { name: "Add target" })).toBeVisible();
 });
 
@@ -200,6 +204,22 @@ test("a failed settings save keeps the draft and allows retry", async ({ page })
   await expect(dialog.getByLabel("Base path")).toHaveValue("metadata");
   await dialog.getByLabel("Base path").press("Enter");
   await expect(dialog).toBeHidden();
+});
+
+test("settings explain how to recover when the backend rejects PATCH", async ({ page }) => {
+  await initDesktopBridge(page);
+  await mockSharedApi(page);
+  await loadSolutionFromDialogElectron(page);
+  await page.evaluate(() => (window as unknown as TestWindow).__openSolutionSettings?.());
+  const dialog = page.getByRole("dialog", { name: "Solution settings" });
+  await dialog.getByLabel("Base path").fill("metadata");
+  await page.route("**/solution", (route) => route.fulfill({
+    status: 405,
+    json: { detail: "Method Not Allowed" },
+  }), { times: 1 });
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Restart DataM8 with CLI 2.2.0 or later.");
+  await expect(dialog.getByLabel("Base path")).toHaveValue("metadata");
 });
 
 test("dialogs ignore outside clicks and still close via cancel", async ({ page }) => {

@@ -42,7 +42,7 @@ export function SolutionSettingsDialog({
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
       <DialogContent
-        className="flex max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden"
+        className="solution-form-dialog flex max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden"
         onEnter={canSave ? () => void save() : undefined}
         onOpenAutoFocus={(event) => {
           previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

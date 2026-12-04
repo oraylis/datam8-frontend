@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useState } from "react";
-import { Badge, Button, Input, Label } from "@datam8/ui";
-import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { useId, useLayoutEffect, useRef } from "react";
+import { Button, Input, Label } from "@datam8/ui";
+import { Plus, Trash2 } from "lucide-react";
 import { IconBtn } from "../model/components/workspace/common/IconBtn";
 import type { Solution } from "./solution-types";
 
@@ -16,11 +16,12 @@ export function SolutionSettingsFields({
   disabled?: boolean;
 }) {
   const id = useId();
-  const [editingTargetIndex, setEditingTargetIndex] = useState<number | null>(null);
+  const addedTargetIndex = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (editingTargetIndex === null) return;
-    document.getElementById(`${id}-target-${editingTargetIndex}-name`)?.focus();
-  }, [id, editingTargetIndex]);
+    if (addedTargetIndex.current === null) return;
+    document.getElementById(`${id}-target-${addedTargetIndex.current}-name`)?.focus();
+    addedTargetIndex.current = null;
+  }, [id, value.generatorTargets.length]);
   const update = (patch: Partial<SolutionSettingsValues>) => onChange({ ...value, ...patch });
   const updateTarget = (index: number, patch: Partial<Solution["generatorTargets"][number]>) => {
     update({ generatorTargets: value.generatorTargets.map((target, i) => i === index ? { ...target, ...patch } : target) });
@@ -29,7 +30,7 @@ export function SolutionSettingsFields({
     const names = new Set(value.generatorTargets.map((target) => target.name));
     let name = "target";
     for (let suffix = 2; names.has(name); suffix++) name = `target-${suffix}`;
-    setEditingTargetIndex(value.generatorTargets.length);
+    addedTargetIndex.current = value.generatorTargets.length;
     update({
       generatorTargets: [...value.generatorTargets, {
         name,
@@ -45,8 +46,6 @@ export function SolutionSettingsFields({
     if (!generatorTargets.some((item) => item.isDefault)) {
       generatorTargets[0] = { ...generatorTargets[0], isDefault: true };
     }
-    if (editingTargetIndex === index) setEditingTargetIndex(null);
-    if (editingTargetIndex !== null && editingTargetIndex > index) setEditingTargetIndex(editingTargetIndex - 1);
     update({ generatorTargets });
   };
 
@@ -75,25 +74,25 @@ export function SolutionSettingsFields({
         {value.generatorTargets.map((target, index) => {
           const targetId = `${id}-target-${index}`;
           const name = target.name.trim() || `Target ${index + 1}`;
-          const editing = editingTargetIndex === index;
           return (
-            <article key={index} className="source-block solution-target-card" aria-labelledby={`${targetId}-title`}>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <h4 id={`${targetId}-title`} className="section-title source-title">{name}</h4>
-                  {target.isDefault ? <Badge variant="secondary">Default</Badge> : null}
+            <article key={index} className="source-block solution-target-card space-y-3" aria-label={name}>
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-[1_1_10rem]">
+                  <SettingInput id={`${targetId}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
                 </div>
-                <div className="actions actions--tight shrink-0">
-                  <IconBtn
-                    type="button"
-                    title={editing ? "Done editing" : "Edit target"}
-                    aria-label={editing ? `Done editing target ${name}` : `Edit target ${name}`}
-                    aria-expanded={editing}
-                    aria-controls={`${targetId}-details`}
-                    onClick={() => setEditingTargetIndex(editing ? null : index)}
-                  >
-                    {editing ? <Check className="h-4 w-4" aria-hidden="true" /> : <Pencil className="h-4 w-4" aria-hidden="true" />}
-                  </IconBtn>
+                <div className="flex h-9 shrink-0 items-center gap-3">
+                  <Label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={`${id}-default-target`}
+                      className="accent-primary"
+                      checked={!!target.isDefault}
+                      onChange={() => update({
+                        generatorTargets: value.generatorTargets.map((item, i) => ({ ...item, isDefault: i === index })),
+                      })}
+                    />
+                    Default target
+                  </Label>
                   <IconBtn
                     type="button"
                     title={value.generatorTargets.length === 1 ? "At least one target is required" : "Remove target"}
@@ -105,37 +104,9 @@ export function SolutionSettingsFields({
                   </IconBtn>
                 </div>
               </div>
-              <div id={`${targetId}-details`} className="mt-2">
-                {editing ? (
-                  <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                    <SettingInput id={`${targetId}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
-                    <Label className="flex h-9 items-center gap-2 self-end">
-                      <input
-                        type="radio"
-                        name={`${id}-default-target`}
-                        className="accent-primary"
-                        checked={!!target.isDefault}
-                        onChange={() => update({
-                          generatorTargets: value.generatorTargets.map((item, i) => ({ ...item, isDefault: i === index })),
-                        })}
-                      />
-                      Default target
-                    </Label>
-                    <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
-                    <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
-                  </div>
-                ) : (
-                  <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-                    <div className="min-w-0">
-                      <dt className="text-xs text-muted-foreground">Source path</dt>
-                      <dd className="[overflow-wrap:anywhere]">{target.sourcePath || "—"}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-xs text-muted-foreground">Output path</dt>
-                      <dd className="[overflow-wrap:anywhere]">{target.outputPath || "—"}</dd>
-                    </div>
-                  </dl>
-                )}
+              <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
+                <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
               </div>
             </article>
           );

@@ -129,6 +129,7 @@ test("new solution sends initial settings to the backend create bridge", async (
   await page.locator("button:has-text('New')").first().click();
   await page.getByLabel("Solution name").fill("NewSolution");
   await page.getByRole("button", { name: "Browse" }).click();
+  await page.getByRole("article", { name: "default" }).getByLabel("Output path").fill("reports");
   await expect(page.getByText("Creates /tmp/projects/NewSolution.dm8s.")).toBeVisible();
   await page.getByRole("button", { name: "Create Solution" }).click();
 
@@ -142,7 +143,7 @@ test("new solution sends initial settings to the backend create bridge", async (
       modelPath: "model",
       pluginsPath: "plugins",
       diagramPath: null,
-      generatorTargets: [{ name: "default", isDefault: true, sourcePath: "generate", outputPath: "output" }],
+      generatorTargets: [{ name: "default", isDefault: true, sourcePath: "generate", outputPath: "reports" }],
     },
   });
 });
@@ -158,13 +159,36 @@ test("new solution wizard exposes editable solution settings", async ({ page }) 
   await expect(page.getByLabel("Model path")).toHaveValue("model");
   await expect(page.getByLabel("Plugins path")).toHaveValue("plugins");
   const target = page.getByRole("article", { name: "default", exact: true });
-  await expect(target.getByText("generate", { exact: true })).toBeVisible();
-  await expect(target.getByText("output", { exact: true })).toBeVisible();
-  await target.getByRole("button", { name: "Edit target default" }).click();
   await expect(target.getByLabel("Source path")).toHaveValue("generate");
   await expect(target.getByLabel("Output path")).toHaveValue("output");
   await expect(page.getByRole("button", { name: "Add target" })).toBeVisible();
 });
+
+for (const [theme, background] of [
+  ["light", "rgb(251, 250, 251)"],
+  ["dark", "rgb(24, 24, 24)"],
+] as const) {
+  test(`${theme}: both solution dialogs use the same surface`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await initDesktopBridge(page);
+    await mockSharedApi(page);
+    await loadSolutionFromDialogElectron(page);
+    await page.locator("button:has-text('New')").first().click();
+
+    const createDialog = page.getByRole("dialog", { name: "Create New Solution" });
+    await expect(createDialog).toHaveCSS("background-color", background);
+    await createDialog.getByRole("button", { name: "Cancel" }).click();
+
+    await page.evaluate(() => (window as unknown as TestWindow).__openSolutionSettings?.());
+    const settings = page.getByRole("dialog", { name: "Solution settings" });
+    await expect(settings).toHaveCSS("background-color", background);
+    if (theme === "dark") {
+      const target = settings.getByRole("article", { name: "default", exact: true });
+      await expect(target).toHaveCSS("background-color", "rgb(39, 39, 39)");
+      await expect(target.getByLabel("Output path")).toHaveCSS("background-color", "rgb(33, 33, 33)");
+    }
+  });
+}
 
 test("Edit menu opens a settings dialog and Cancel or Escape discards its draft", async ({ page }) => {
   await initDesktopBridge(page);

@@ -534,7 +534,6 @@
 
 .dark .editor-panel .panel__body .table,
 .dark .editor-panel .panel__body .source-block,
-.dark .codex-dialog .solution-target-card,
 .dark .editor-panel .panel__body .form-shell,
 .dark .editor-panel .panel__body .form-shell--identity,
 .dark .editor-panel .panel__body .form-shell--modules,
@@ -603,13 +602,13 @@
   background: transparent;
 }
 
-.dark .new-solution-wizard {
+.dark .solution-form-dialog {
   background: #181818;
 }
 
-.dark .new-solution-wizard input:not([type="checkbox"]):not([type="radio"]),
-.dark .new-solution-wizard textarea,
-.dark .new-solution-wizard [role="combobox"],
+.dark .solution-form-dialog input:not([type="checkbox"]):not([type="radio"]),
+.dark .solution-form-dialog textarea,
+.dark .solution-form-dialog [role="combobox"],
 .dark .new-folder-dialog input:not([type="checkbox"]):not([type="radio"]),
 .dark .new-folder-dialog textarea,
 .dark .new-folder-dialog [role="combobox"],
@@ -630,8 +629,8 @@
   color: #ffffff;
 }
 
-.dark .new-solution-wizard input::placeholder,
-.dark .new-solution-wizard textarea::placeholder,
+.dark .solution-form-dialog input::placeholder,
+.dark .solution-form-dialog textarea::placeholder,
 .dark .new-folder-dialog input::placeholder,
 .dark .new-folder-dialog textarea::placeholder,
 .dark .move-entities-dialog input::placeholder,
@@ -652,7 +651,7 @@
   color: #ffffff;
 }
 
-.light .new-solution-wizard,
+.light .solution-form-dialog,
 .light .new-folder-dialog,
 .light .move-entities-dialog,
 .light .entity-linkage-dialog,

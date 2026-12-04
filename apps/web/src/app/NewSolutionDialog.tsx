@@ -113,7 +113,7 @@ export function NewSolutionDialog({
       }}
     >
       <DialogContent
-        className="new-solution-wizard flex max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden"
+        className="solution-form-dialog flex max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden"
         onEnter={canCreate && !creating ? () => void handleCreate() : undefined}
       >
         <DialogHeader>

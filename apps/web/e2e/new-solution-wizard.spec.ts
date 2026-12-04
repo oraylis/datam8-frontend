@@ -129,9 +129,9 @@ test("new solution sends initial settings to the backend create bridge", async (
   await page.locator("button:has-text('New')").first().click();
   await page.getByLabel("Solution name").fill("NewSolution");
   await page.getByRole("button", { name: "Browse" }).click();
-  await page.getByRole("button", { name: "Show path settings" }).click();
-  await page.getByRole("article", { name: "default" }).getByLabel("Output path").fill("reports");
-  await page.getByRole("button", { name: "Hide path settings" }).click();
+  const target = page.getByRole("article", { name: "default" });
+  await target.getByLabel("Source path").fill("templates/reports");
+  await target.getByLabel("Output path").fill("reports");
   await expect(page.getByText("Creates /tmp/projects/NewSolution.dm8s.")).toBeVisible();
   await page.getByRole("button", { name: "Create Solution" }).click();
 
@@ -145,12 +145,12 @@ test("new solution sends initial settings to the backend create bridge", async (
       modelPath: "model",
       pluginsPath: "plugins",
       diagramPath: null,
-      generatorTargets: [{ name: "default", isDefault: true, sourcePath: "generate", outputPath: "reports" }],
+      generatorTargets: [{ name: "default", isDefault: true, sourcePath: "templates/reports", outputPath: "reports" }],
     },
   });
 });
 
-test("new solution wizard shows path settings on demand", async ({ page }) => {
+test("new solution wizard only collapses solution paths", async ({ page }) => {
   await initDesktopBridge(page);
   await mockSharedApi(page);
   await loadSolutionFromDialogElectron(page);
@@ -161,13 +161,15 @@ test("new solution wizard shows path settings on demand", async ({ page }) => {
   const target = dialog.getByRole("article", { name: "default", exact: true });
   await expect(dialog.getByLabel("Solution directory")).toBeVisible();
   await expect(target.getByLabel("Name", { exact: true })).toBeVisible();
-  for (const label of ["Base path", "Model path", "Plugins path", "Diagram path (optional)", "Source path", "Output path"]) {
+  for (const label of ["Base path", "Model path", "Plugins path", "Diagram path (optional)"]) {
     await expect(dialog.getByLabel(label, { exact: true })).toBeHidden();
   }
-  const showPaths = dialog.getByRole("button", { name: "Show path settings" });
+  await expect(target.getByLabel("Source path")).toBeEditable();
+  await expect(target.getByLabel("Output path")).toBeEditable();
+  const showPaths = dialog.getByRole("button", { name: "Show solution paths" });
   await expect(showPaths).toHaveAttribute("aria-expanded", "false");
   await showPaths.press("Enter");
-  await expect(dialog.getByRole("button", { name: "Hide path settings" })).toHaveAttribute("aria-expanded", "true");
+  await expect(dialog.getByRole("button", { name: "Hide solution paths" })).toHaveAttribute("aria-expanded", "true");
 
   await expect(page.getByLabel("Base path")).toHaveValue("base");
   await expect(page.getByLabel("Model path")).toHaveValue("model");

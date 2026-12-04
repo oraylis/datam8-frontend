@@ -10,16 +10,16 @@ export function SolutionSettingsFields({
   value,
   onChange,
   disabled,
-  collapsiblePaths = false,
+  collapsibleSolutionPaths = false,
 }: {
   value: SolutionSettingsValues;
   onChange: (next: SolutionSettingsValues) => void;
   disabled?: boolean;
-  collapsiblePaths?: boolean;
+  collapsibleSolutionPaths?: boolean;
 }) {
   const id = useId();
   const [pathsExpanded, setPathsExpanded] = useState(false);
-  const showPaths = !collapsiblePaths || pathsExpanded;
+  const showSolutionPaths = !collapsibleSolutionPaths || pathsExpanded;
   const addedTargetIndex = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (addedTargetIndex.current === null) return;
@@ -55,7 +55,7 @@ export function SolutionSettingsFields({
 
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-5">
-      {collapsiblePaths ? (
+      {collapsibleSolutionPaths ? (
         <Button
           type="button"
           size="sm"
@@ -64,10 +64,10 @@ export function SolutionSettingsFields({
           onClick={() => setPathsExpanded((expanded) => !expanded)}
         >
           {pathsExpanded ? <ChevronDown className="mr-2 h-4 w-4" aria-hidden="true" /> : <ChevronRight className="mr-2 h-4 w-4" aria-hidden="true" />}
-          {pathsExpanded ? "Hide path settings" : "Show path settings"}
+          {pathsExpanded ? "Hide solution paths" : "Show solution paths"}
         </Button>
       ) : null}
-      {showPaths ? (
+      {showSolutionPaths ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <SettingInput id={`${id}-base-path`} label="Base path" value={value.basePath} onChange={(basePath) => update({ basePath })} />
           <SettingInput id={`${id}-model-path`} label="Model path" value={value.modelPath} onChange={(modelPath) => update({ modelPath })} />
@@ -122,12 +122,10 @@ export function SolutionSettingsFields({
                   </IconBtn>
                 </div>
               </div>
-              {showPaths ? (
-                <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                  <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
-                  <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
-                </div>
-              ) : null}
+              <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
+                <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
+              </div>
             </article>
           );
         })}

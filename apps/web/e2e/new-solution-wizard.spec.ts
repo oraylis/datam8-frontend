@@ -56,12 +56,13 @@ async function mockSharedApi(page: import("@playwright/test").Page) {
   });
   await page.route("**/solution", async (route) => {
     if (route.request().method() === "PATCH") {
-      await route.fulfill({ json: { ...payload.solution, ...route.request().postDataJSON() } });
+      payload.solution = { ...payload.solution, ...route.request().postDataJSON() };
+      await route.fulfill({ json: payload.solution });
       return;
     }
     await route.continue();
   });
-  await page.route("**/plugins/**", async (route) => {
+  await page.route(/\/plugins(?:\/.*)?$/, async (route) => {
     await route.fulfill({ json: { items: [] } });
   });
   await page.route("**/secrets/available", async (route) => {
@@ -161,19 +162,44 @@ test("new solution wizard exposes editable solution settings", async ({ page }) 
   await expect(page.getByRole("button", { name: "Add target" })).toBeVisible();
 });
 
-test("Edit menu settings save through PATCH /solution", async ({ page }) => {
+test("Edit menu opens a settings dialog and Cancel or Escape discards its draft", async ({ page }) => {
+  await initDesktopBridge(page);
+  await mockSharedApi(page);
+  await loadSolutionFromDialogElectron(page);
+  const open = () => page.evaluate(() => (window as unknown as TestWindow).__openSolutionSettings?.());
+  const dialog = page.getByRole("dialog", { name: "Solution settings" });
+  await open();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save settings" })).toBeDisabled();
+  await dialog.getByLabel("Base path").fill("metadata");
+  await open();
+  await page.mouse.click(10, 10);
+  await expect(dialog.getByLabel("Base path")).toHaveValue("metadata");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await expect(dialog.getByLabel("Base path")).toHaveValue("Base");
+  await dialog.getByLabel("Base path").fill("other");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("a failed settings save keeps the draft and allows retry", async ({ page }) => {
   await initDesktopBridge(page);
   await mockSharedApi(page);
   await loadSolutionFromDialogElectron(page);
   await page.evaluate(() => (window as unknown as TestWindow).__openSolutionSettings?.());
-
-  await expect(page.getByRole("heading", { name: "Solution settings" })).toBeVisible();
-  await page.getByLabel("Base path").fill("metadata");
-  const response = page.waitForResponse((item) => new URL(item.url()).pathname === "/solution" && item.request().method() === "PATCH");
-  await page.getByRole("button", { name: "Save settings" }).click();
-  const patchResponse = await response;
-  expect(patchResponse.ok()).toBe(true);
-  expect(patchResponse.request().postDataJSON()).toMatchObject({ basePath: "metadata" });
+  const dialog = page.getByRole("dialog", { name: "Solution settings" });
+  await dialog.getByLabel("Base path").fill("metadata");
+  await page.route("**/solution", (route) => route.fulfill({
+    status: 409,
+    json: { detail: "Save or discard pending model changes first" },
+  }), { times: 1 });
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Save or discard pending model changes first");
+  await expect(dialog.getByLabel("Base path")).toHaveValue("metadata");
+  await dialog.getByLabel("Base path").press("Enter");
+  await expect(dialog).toBeHidden();
 });
 
 test("dialogs ignore outside clicks and still close via cancel", async ({ page }) => {

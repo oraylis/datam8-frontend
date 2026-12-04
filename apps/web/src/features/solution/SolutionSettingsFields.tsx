@@ -1,4 +1,6 @@
+import { useId, useLayoutEffect, useRef } from "react";
 import { Button, Input, Label } from "@datam8/ui";
+import { Plus, Trash2 } from "lucide-react";
 import type { Solution } from "./solution-types";
 
 export type SolutionSettingsValues = Pick<Solution, "basePath" | "modelPath" | "pluginsPath" | "diagramPath" | "generatorTargets">;
@@ -6,52 +8,71 @@ export type SolutionSettingsValues = Pick<Solution, "basePath" | "modelPath" | "
 export function SolutionSettingsFields({
   value,
   onChange,
+  disabled,
 }: {
   value: SolutionSettingsValues;
   onChange: (next: SolutionSettingsValues) => void;
+  disabled?: boolean;
 }) {
+  const id = useId();
+  const addedTargetIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (addedTargetIndex.current === null) return;
+    document.getElementById(`${id}-target-${addedTargetIndex.current}-name`)?.focus();
+    addedTargetIndex.current = null;
+  }, [id, value.generatorTargets.length]);
   const update = (patch: Partial<SolutionSettingsValues>) => onChange({ ...value, ...patch });
   const updateTarget = (index: number, patch: Partial<Solution["generatorTargets"][number]>) => {
     update({ generatorTargets: value.generatorTargets.map((target, i) => i === index ? { ...target, ...patch } : target) });
   };
+  const addTarget = () => {
+    const names = new Set(value.generatorTargets.map((target) => target.name));
+    let name = "target";
+    for (let suffix = 2; names.has(name); suffix++) name = `target-${suffix}`;
+    addedTargetIndex.current = value.generatorTargets.length;
+    update({
+      generatorTargets: [...value.generatorTargets, {
+        name,
+        isDefault: value.generatorTargets.length === 0,
+        sourcePath: "generate",
+        outputPath: "output",
+      }],
+    });
+  };
 
   return (
-    <div className="space-y-5">
+    <fieldset disabled={disabled} className="min-w-0 space-y-5">
       <div className="grid gap-4 sm:grid-cols-2">
-        <SettingInput id="solution-base-path" label="Base path" value={value.basePath} onChange={(basePath) => update({ basePath })} />
-        <SettingInput id="solution-model-path" label="Model path" value={value.modelPath} onChange={(modelPath) => update({ modelPath })} />
-        <SettingInput id="solution-plugins-path" label="Plugins path" value={value.pluginsPath || ""} onChange={(pluginsPath) => update({ pluginsPath })} />
-        <SettingInput id="solution-diagram-path" label="Diagram path (optional)" value={value.diagramPath || ""} onChange={(diagramPath) => update({ diagramPath })} />
+        <SettingInput id={`${id}-base-path`} label="Base path" value={value.basePath} onChange={(basePath) => update({ basePath })} />
+        <SettingInput id={`${id}-model-path`} label="Model path" value={value.modelPath} onChange={(modelPath) => update({ modelPath })} />
+        <SettingInput id={`${id}-plugins-path`} label="Plugins path" value={value.pluginsPath || ""} onChange={(pluginsPath) => update({ pluginsPath })} />
+        <SettingInput id={`${id}-diagram-path`} label="Diagram path (optional)" value={value.diagramPath || ""} onChange={(diagramPath) => update({ diagramPath })} />
       </div>
 
-      <section className="space-y-3" aria-labelledby="generator-targets-title">
+      <section aria-labelledby={`${id}-targets-title`}>
         <div className="flex items-center justify-between gap-3">
-          <h3 id="generator-targets-title" className="text-sm font-semibold">Generator targets</h3>
+          <h3 id={`${id}-targets-title`} className="text-sm font-semibold">Generator targets</h3>
           <Button
             type="button"
             variant="outline"
-            onClick={() => update({
-              generatorTargets: [...value.generatorTargets, {
-                name: "target",
-                isDefault: value.generatorTargets.length === 0,
-                sourcePath: "generate",
-                outputPath: "output",
-              }],
-            })}
+            size="sm"
+            onClick={addTarget}
           >
+            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
             Add target
           </Button>
         </div>
         {value.generatorTargets.map((target, index) => (
-          <div key={`${index}-${target.name}`} className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
-            <SettingInput id={`solution-target-${index}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
-            <SettingInput id={`solution-target-${index}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
-            <SettingInput id={`solution-target-${index}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
-            <div className="flex items-end justify-between gap-3">
-              <label className="flex h-10 items-center gap-2 text-sm">
+          <div key={index} className="mt-3 grid gap-x-4 gap-y-2 border-t border-border pt-3 sm:grid-cols-2">
+            <SettingInput id={`${id}-target-${index}-name`} label="Name" value={target.name} onChange={(name) => updateTarget(index, { name })} />
+            <SettingInput id={`${id}-target-${index}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
+            <SettingInput id={`${id}-target-${index}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
+            <div className="flex items-center justify-between gap-3 self-end">
+              <Label className="flex h-9 items-center gap-2">
                 <input
                   type="radio"
-                  name="solution-default-target"
+                  name={`${id}-default-target`}
+                  className="accent-primary"
                   checked={!!target.isDefault}
                   onChange={() => {
                     const generatorTargets = value.generatorTargets.map((item, i) => ({ ...item, isDefault: i === index }));
@@ -59,10 +80,14 @@ export function SolutionSettingsFields({
                   }}
                 />
                 Default target
-              </label>
+              </Label>
               <Button
                 type="button"
                 variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                aria-label={`Remove target ${target.name || index + 1}`}
+                title={value.generatorTargets.length === 1 ? "At least one target is required" : "Remove target"}
                 disabled={value.generatorTargets.length === 1}
                 onClick={() => {
                   const generatorTargets = value.generatorTargets.filter((_, i) => i !== index);
@@ -70,13 +95,13 @@ export function SolutionSettingsFields({
                   update({ generatorTargets });
                 }}
               >
-                Remove
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
               </Button>
             </div>
           </div>
         ))}
       </section>
-    </div>
+    </fieldset>
   );
 }
 
@@ -92,7 +117,7 @@ function SettingInput({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="space-y-2">
+    <div className="grid gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Input id={id} value={value} onChange={(event) => onChange(event.target.value)} />
     </div>

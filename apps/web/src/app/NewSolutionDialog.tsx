@@ -73,7 +73,8 @@ export function NewSolutionDialog({
     return null;
   };
 
-  const createNewSolution = async () => {
+  const handleCreate = async () => {
+    if (creating || !canCreate) return;
     setCreating(true);
     setError(null);
     try {
@@ -94,21 +95,14 @@ export function NewSolutionDialog({
       });
       const solutionPath = `${(result as any)?.solutionPath || ""}`.trim();
       if (!solutionPath) throw new Error("Solution path not returned");
-      return solutionPath;
+      await onCreated(solutionPath);
+      onClose();
     } catch (err) {
       console.error("[DataM8] Create new solution failed:", err);
       setError((err as Error).message);
-      return null;
     } finally {
       setCreating(false);
     }
-  };
-
-  const handleCreate = async () => {
-    const solutionPath = await createNewSolution();
-    if (!solutionPath) return;
-    await onCreated(solutionPath);
-    onClose();
   };
 
   return (
@@ -118,7 +112,10 @@ export function NewSolutionDialog({
         if (!creating && !next) onClose();
       }}
     >
-      <DialogContent className="new-solution-wizard flex max-h-[90vh] max-w-4xl flex-col overflow-hidden">
+      <DialogContent
+        className="new-solution-wizard flex max-h-[90vh] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden"
+        onEnter={canCreate && !creating ? () => void handleCreate() : undefined}
+      >
         <DialogHeader>
           <DialogTitle>Create New Solution</DialogTitle>
           <DialogDescription>
@@ -126,7 +123,7 @@ export function NewSolutionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto pr-1">
+        <fieldset disabled={creating} className="min-h-0 min-w-0 space-y-4 overflow-y-auto p-1">
           <div className="space-y-2">
             <Label htmlFor="new-solution-name" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Solution name
@@ -137,9 +134,6 @@ export function NewSolutionDialog({
               onChange={(e) => setSolutionName(e.target.value)}
               placeholder="MySolution"
             />
-            <p className="text-xs text-muted-foreground">
-              Creates <code>{solutionName.trim() || "SolutionName"}.dm8s</code> inside the selected save path.
-            </p>
           </div>
 
           <div className="space-y-2">
@@ -174,7 +168,7 @@ export function NewSolutionDialog({
             </p>
           </div>
           <SolutionSettingsFields value={settings} onChange={setSettings} />
-        </div>
+        </fieldset>
 
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={creating}>

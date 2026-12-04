@@ -152,6 +152,48 @@ async function openFixture(page: Page) {
   return { serverErrors, pageErrors };
 }
 
+test("solution settings save generator targets through the backend and reopen with the saved values", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.desktop = {
+      solution: {
+        onOpenSettings: (callback) => {
+          window.addEventListener("test-open-settings", callback);
+          return () => window.removeEventListener("test-open-settings", callback);
+        },
+      },
+    };
+  });
+  const { serverErrors, pageErrors } = await openFixture(page);
+  const open = () => page.evaluate(() => window.dispatchEvent(new Event("test-open-settings")));
+  const dialog = page.getByRole("dialog", { name: "Solution settings" });
+  const original = readJson("TestSolution.dm8s");
+  const originalTarget = original.generatorTargets[0];
+  await open();
+  await expect(dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Add target" }).click();
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true }).last();
+  await expect(name).toBeFocused();
+  await name.clear();
+  await name.pressSequentially("reporting");
+  await expect(name).toHaveValue("reporting");
+  await dialog.getByRole("radio", { name: "Default target" }).last().check();
+  await dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` }).click();
+  await expect(dialog.getByRole("radio", { name: "Default target" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect(dialog).toBeHidden();
+  expect(readJson("TestSolution.dm8s")).toMatchObject({
+    generatorTargets: [{ name: "reporting", isDefault: true, sourcePath: "generate", outputPath: "output" }],
+  });
+  await open();
+  await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("reporting");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(serverErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  writeFileSync(path.join(root, "TestSolution.dm8s"), JSON.stringify(original), "utf8");
+  const reload = await page.request.post(`${baseUrl}/model/reload`);
+  expect(reload.ok()).toBe(true);
+});
+
 for (const scenario of [
   { kind: "propertyValues", title: "Selected Values", file: "Base/Custom/SelectedValues.json", name: "Value1", label: "Value Name *" },
   { kind: "dataTypes", title: "Selected Types", file: "Base/Custom/SelectedTypes.json", name: "DataType1", label: "Name *" },

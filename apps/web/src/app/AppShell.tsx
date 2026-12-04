@@ -21,7 +21,9 @@ import { GeneratorPanel } from "../features/generator/GeneratorPanel";
 import { RefreshSchemasDialog } from "../features/model/components/workspace/base-editor/RefreshSchemasDialog";
 import { SolutionDialog } from "./SolutionDialog";
 import { SolutionLoadingDialog } from "./SolutionLoadingDialog";
-import { SolutionSettingsPanel } from "../features/solution/SolutionSettingsPanel";
+import { SolutionSettingsDialog } from "../features/solution/SolutionSettingsDialog";
+import type { SolutionSettingsValues } from "../features/solution/SolutionSettingsFields";
+import { requestBackendApi } from "../shared/api/backendClient";
 import { CreateModelEntityWizard } from "../features/model/components/CreateModelEntityWizard";
 import { MoveEntitiesDialog } from "../features/model/components/MoveEntitiesDialog";
 import { NewSolutionDialog } from "./NewSolutionDialog";
@@ -277,7 +279,7 @@ export function AppShell() {
   } = useSolution();
   const [appMode, setAppMode] = useState<RuntimeAppMode>(config.mode);
   const [newSolutionOpen, setNewSolutionOpen] = useState(false);
-  const [showSolutionSettings, setShowSolutionSettings] = useState(false);
+  const [solutionSettingsOpen, setSolutionSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   const [moveTargets, setMoveTargets] = useState<string[]>([]);
@@ -463,7 +465,7 @@ export function AppShell() {
   const applyLoadedSolution = useCallback(
     (
       result?: { modelEntities: ModelEntity[]; baseEntities: BaseEntity[]; folderEntities?: FolderEntity[] } | null,
-      options?: { resetWorkspace?: boolean },
+      options?: { resetWorkspace?: boolean; keepFolderSelection?: boolean },
     ) => {
       if (!result) return;
       if (options?.resetWorkspace) {
@@ -480,7 +482,7 @@ export function AppShell() {
       patchedBasePayloadRef.current.clear();
       patchedBaseInFlightRef.current.clear();
       setBaseItemSelectionRequest(null);
-      setSelectedFolderPath(null);
+      if (!options?.keepFolderSelection) setSelectedFolderPath(null);
     },
     [clearAllDrafts, closeAllTabs, setBaseEntities, setFolderEntities, setModelEntities, setSelectedFolderPath],
   );
@@ -1745,11 +1747,29 @@ export function AppShell() {
   }, [flushPatchedBaseAutosave]);
   useEffect(() => {
     beforeLoad.current = async () => {
+      if (solutionSettingsOpen) throw new Error("Close Solution settings before opening another solution.");
       if (workspaceSnapshotRef.current.generatorRunning) throw new Error("Wait for generation to finish before opening another solution.");
       if (!await persistWorkspaceEdits()) throw new Error("Some changes are still unsaved. Save them before opening another solution.");
     };
     return () => { beforeLoad.current = null; };
-  }, [beforeLoad, persistWorkspaceEdits]);
+  }, [beforeLoad, persistWorkspaceEdits, solutionSettingsOpen]);
+  const saveSolutionSettings = async (settings: SolutionSettingsValues) => {
+    if (workspaceSnapshotRef.current.generatorRunning || workspaceSnapshotRef.current.solutionLoading) {
+      throw new Error("Wait for generation or solution loading to finish.");
+    }
+    if (!await persistWorkspaceEdits()) {
+      throw new Error("Some editor changes are still unsaved. Resolve them before saving solution settings.");
+    }
+    await requestBackendApi("/solution", { method: "PATCH", body: settings });
+    try {
+      const refreshed = await refreshSolution();
+      applyLoadedSolution(refreshed, { keepFolderSelection: refreshed.solution.modelPath === solution?.modelPath });
+      void refreshConnectorCatalog();
+      showSaveNotification("saved");
+    } catch (error) {
+      throw new Error(`Settings were saved, but the workspace could not be refreshed. ${(error as Error).message}`);
+    }
+  };
   const updateStatus = useDesktopUpdates(async () => {
     const snapshot = workspaceSnapshotRef.current;
     if (snapshot.generatorRunning || snapshot.solutionLoading) return { ok: false, reason: "Wait for generation or solution loading to finish." };
@@ -1760,7 +1780,7 @@ export function AppShell() {
     return { ok: true };
   });
   const handleReload = useCallback(async (force = false) => {
-    if (!solution && !force) return;
+    if (solutionSettingsOpen || (!solution && !force)) return;
     if (hasAnyDirty) {
       const proceed = await confirm({
         title: "Reload solution?",
@@ -1817,16 +1837,13 @@ export function AppShell() {
     } catch (err) {
       showAppError("Reload failed", (err as Error).message);
     }
-  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution]);
+  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution, solutionSettingsOpen]);
 
   useEffect(() => window.desktop?.solution?.onReload?.((force) => { void handleReload(force); }), [handleReload]);
 
   useEffect(() => window.desktop?.solution?.onOpenSettings?.(() => {
-    void (async () => {
-      if (!solution || !(await persistActiveEditorBeforeSwitch())) return;
-      setShowSolutionSettings((open) => !open);
-    })();
-  }), [persistActiveEditorBeforeSwitch, solution]);
+    if (solution && !solutionLoading && !newSolutionOpen) setSolutionSettingsOpen(true);
+  }), [newSolutionOpen, solution, solutionLoading]);
 
   const activeTabId =
     activeWorkTab?.startsWith("base:")
@@ -2150,7 +2167,7 @@ export function AppShell() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (appRootRef.current?.inert) return;
+      if (appRootRef.current?.inert || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -2209,6 +2226,13 @@ export function AppShell() {
         onClose={() => setNewSolutionOpen(false)}
         onCreated={handleSolutionCreated}
       />
+      {solutionSettingsOpen && solution ? (
+        <SolutionSettingsDialog
+          solution={solution}
+          onClose={() => setSolutionSettingsOpen(false)}
+          onSave={saveSolutionSettings}
+        />
+      ) : null}
       <CreateModelEntityWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
@@ -2267,7 +2291,6 @@ export function AppShell() {
                   const canSwitch = await persistActiveEditorBeforeSwitch();
                   if (!canSwitch) return;
                 }
-                setShowSolutionSettings(false);
                 toggleEntitySelection(relPath, multi);
                 setSelectedFolderPath(null);
                 if (!multi) {
@@ -2283,7 +2306,6 @@ export function AppShell() {
                   const canSwitch = await persistActiveEditorBeforeSwitch();
                   if (!canSwitch) return;
                 }
-                setShowSolutionSettings(false);
                 setSelectedFolderPath(normalized);
                 setSelectedRelPath(null);
                 setSelectedRelPaths(new Set());
@@ -2313,7 +2335,6 @@ export function AppShell() {
                   const canSwitch = await persistActiveEditorBeforeSwitch();
                   if (!canSwitch) return;
                 }
-                setShowSolutionSettings(false);
                 openBaseTab(rel, title);
               })();
             }}
@@ -2435,15 +2456,7 @@ export function AppShell() {
             </div>
           </div>
           <div className="editor-panel">
-            {showSolutionSettings && solution ? (
-              <SolutionSettingsPanel
-                solution={solution}
-                onSaved={async () => {
-                  const refreshed = await refreshSolution();
-                  applyLoadedSolution(refreshed);
-                }}
-              />
-            ) : activeWorkTab?.startsWith("folder:") && selectedFolderPath ? (
+            {activeWorkTab?.startsWith("folder:") && selectedFolderPath ? (
               <FolderEditor
                 selectedFolderPath={selectedFolderPath}
                 folderEntity={selectedFolderEntity}

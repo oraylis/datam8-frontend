@@ -368,9 +368,13 @@ test("entity rename retains functions and entity deletion removes them with a re
     expect((await loaded.json()).item.source_code).toBe(original);
     await page.getByRole("button", { name: renamed, exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: /^Delete/ }).click();
+    const saved = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/model/save" && response.request().method() === "POST",
+    );
     await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
-    await expect.poll(() => existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(false);
-    await expect.poll(() => existsSync(functionFile)).toBe(false);
+    expect((await saved).ok()).toBe(true);
+    expect(existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(false);
+    expect(existsSync(functionFile)).toBe(false);
     if (id === 11) expect(existsSync(path.dirname(functionFile))).toBe(false);
     const reloadedAfterDelete = page.waitForResponse((response) => new URL(response.url()).pathname === "/solution/full" && response.ok());
     await page.getByRole("button", { name: "Reload", exact: true }).first().click();

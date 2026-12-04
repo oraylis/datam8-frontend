@@ -167,7 +167,7 @@ export function NewSolutionDialog({
               Creates <code>{savePath.trim() || "<save-path>"}/{solutionName.trim() || "SolutionName"}.dm8s</code>.
             </p>
           </div>
-          <SolutionSettingsFields value={settings} onChange={setSettings} />
+          <SolutionSettingsFields value={settings} onChange={setSettings} collapsiblePaths />
         </fieldset>
 
         <DialogFooter>

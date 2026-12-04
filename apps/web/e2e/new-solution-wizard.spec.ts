@@ -129,7 +129,9 @@ test("new solution sends initial settings to the backend create bridge", async (
   await page.locator("button:has-text('New')").first().click();
   await page.getByLabel("Solution name").fill("NewSolution");
   await page.getByRole("button", { name: "Browse" }).click();
+  await page.getByRole("button", { name: "Show path settings" }).click();
   await page.getByRole("article", { name: "default" }).getByLabel("Output path").fill("reports");
+  await page.getByRole("button", { name: "Hide path settings" }).click();
   await expect(page.getByText("Creates /tmp/projects/NewSolution.dm8s.")).toBeVisible();
   await page.getByRole("button", { name: "Create Solution" }).click();
 
@@ -148,20 +150,34 @@ test("new solution sends initial settings to the backend create bridge", async (
   });
 });
 
-test("new solution wizard exposes editable solution settings", async ({ page }) => {
+test("new solution wizard shows path settings on demand", async ({ page }) => {
   await initDesktopBridge(page);
   await mockSharedApi(page);
   await loadSolutionFromDialogElectron(page);
 
   await page.locator("button:has-text('New')").first().click();
 
+  const dialog = page.getByRole("dialog", { name: "Create New Solution" });
+  const target = dialog.getByRole("article", { name: "default", exact: true });
+  await expect(dialog.getByLabel("Solution directory")).toBeVisible();
+  await expect(target.getByLabel("Name", { exact: true })).toBeVisible();
+  for (const label of ["Base path", "Model path", "Plugins path", "Diagram path (optional)", "Source path", "Output path"]) {
+    await expect(dialog.getByLabel(label, { exact: true })).toBeHidden();
+  }
+  const showPaths = dialog.getByRole("button", { name: "Show path settings" });
+  await expect(showPaths).toHaveAttribute("aria-expanded", "false");
+  await showPaths.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Hide path settings" })).toHaveAttribute("aria-expanded", "true");
+
   await expect(page.getByLabel("Base path")).toHaveValue("base");
   await expect(page.getByLabel("Model path")).toHaveValue("model");
   await expect(page.getByLabel("Plugins path")).toHaveValue("plugins");
-  const target = page.getByRole("article", { name: "default", exact: true });
   await expect(target.getByLabel("Source path")).toHaveValue("generate");
   await expect(target.getByLabel("Output path")).toHaveValue("output");
   await expect(page.getByRole("button", { name: "Add target" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.locator("button:has-text('New')").first().click();
+  await expect(showPaths).toHaveAttribute("aria-expanded", "false");
 });
 
 for (const [theme, background] of [

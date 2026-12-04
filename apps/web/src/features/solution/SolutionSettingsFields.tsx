@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, Input, Label } from "@datam8/ui";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { IconBtn } from "../model/components/workspace/common/IconBtn";
 import type { Solution } from "./solution-types";
 
@@ -10,12 +10,16 @@ export function SolutionSettingsFields({
   value,
   onChange,
   disabled,
+  collapsiblePaths = false,
 }: {
   value: SolutionSettingsValues;
   onChange: (next: SolutionSettingsValues) => void;
   disabled?: boolean;
+  collapsiblePaths?: boolean;
 }) {
   const id = useId();
+  const [pathsExpanded, setPathsExpanded] = useState(false);
+  const showPaths = !collapsiblePaths || pathsExpanded;
   const addedTargetIndex = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (addedTargetIndex.current === null) return;
@@ -51,12 +55,26 @@ export function SolutionSettingsFields({
 
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-5">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <SettingInput id={`${id}-base-path`} label="Base path" value={value.basePath} onChange={(basePath) => update({ basePath })} />
-        <SettingInput id={`${id}-model-path`} label="Model path" value={value.modelPath} onChange={(modelPath) => update({ modelPath })} />
-        <SettingInput id={`${id}-plugins-path`} label="Plugins path" value={value.pluginsPath || ""} onChange={(pluginsPath) => update({ pluginsPath })} />
-        <SettingInput id={`${id}-diagram-path`} label="Diagram path (optional)" value={value.diagramPath || ""} onChange={(diagramPath) => update({ diagramPath })} />
-      </div>
+      {collapsiblePaths ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-expanded={pathsExpanded}
+          onClick={() => setPathsExpanded((expanded) => !expanded)}
+        >
+          {pathsExpanded ? <ChevronDown className="mr-2 h-4 w-4" aria-hidden="true" /> : <ChevronRight className="mr-2 h-4 w-4" aria-hidden="true" />}
+          {pathsExpanded ? "Hide path settings" : "Show path settings"}
+        </Button>
+      ) : null}
+      {showPaths ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SettingInput id={`${id}-base-path`} label="Base path" value={value.basePath} onChange={(basePath) => update({ basePath })} />
+          <SettingInput id={`${id}-model-path`} label="Model path" value={value.modelPath} onChange={(modelPath) => update({ modelPath })} />
+          <SettingInput id={`${id}-plugins-path`} label="Plugins path" value={value.pluginsPath || ""} onChange={(pluginsPath) => update({ pluginsPath })} />
+          <SettingInput id={`${id}-diagram-path`} label="Diagram path (optional)" value={value.diagramPath || ""} onChange={(diagramPath) => update({ diagramPath })} />
+        </div>
+      ) : null}
 
       <section className="space-y-3" aria-labelledby={`${id}-targets-title`}>
         <div className="flex items-center justify-between gap-3">
@@ -104,10 +122,12 @@ export function SolutionSettingsFields({
                   </IconBtn>
                 </div>
               </div>
-              <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
-                <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
-              </div>
+              {showPaths ? (
+                <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                  <SettingInput id={`${targetId}-source`} label="Source path" value={target.sourcePath} onChange={(sourcePath) => updateTarget(index, { sourcePath })} />
+                  <SettingInput id={`${targetId}-output`} label="Output path" value={target.outputPath} onChange={(outputPath) => updateTarget(index, { outputPath })} />
+                </div>
+              ) : null}
             </article>
           );
         })}

@@ -399,7 +399,7 @@ test("native JSON, YAML and text roundtrip in the detail dialog and backend", as
   await deleteCheck(page, "native_yaml");
 });
 
-test("SQL definition and aggregate input stay in the detail dialog and autosave", async ({
+test("SQL definition and custom SQL input stay in the detail dialog and autosave", async ({
   page,
 }) => {
   await openQuality(page);
@@ -414,7 +414,7 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
     dialog.getByRole("combobox", { name: "On violation" }),
   ).toHaveCount(0);
   await dialog
-    .getByRole("checkbox", { name: "Aggregated check with SQL" })
+    .getByRole("checkbox", { name: "Custom SQL Input" })
     .check();
   await dialog
     .getByRole("combobox", { name: "Execution", exact: true })
@@ -424,22 +424,22 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   const query =
-    "SELECT COUNT(*) AS checked_rows, COUNT(Id) AS measured_value FROM {target}";
+    "SELECT Id, Email AS contact_email FROM {target} WHERE IsActive = true";
   const sqlQuery = dialog.getByLabel("SQL query", { exact: true });
   const newExpression = dialog.getByLabel("SQL expression", { exact: true });
   await sqlQuery.fill(query);
   const queryBox = await sqlQuery.boundingBox();
   const expressionBox = await newExpression.boundingBox();
   expect(queryBox && expressionBox && queryBox.y < expressionBox.y).toBe(true);
-  await selectOption(page, dialog, "On empty input", "Report NO_DATA");
-  await newExpression.fill("measured_value >= 0.95");
+  await selectOption(page, dialog, "On empty input", "Skip check and mark as no data");
+  await newExpression.fill("contact_email IS NOT NULL");
   await saveCheck(dialog);
   await expect
     .poll(() => readCheck("id_completeness"))
     .toMatchObject({
       definition: {
         type: "sql",
-        expression: "measured_value >= 0.95",
+        expression: "contact_email IS NOT NULL",
         dialect: "spark",
       },
       input: { type: "sql", query, onEmpty: "no_data" },
@@ -452,8 +452,8 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
   await expect(card.getByText("SQL", { exact: true })).toHaveClass(
     /source-kind--internal/,
   );
-  await expect(card).not.toContainText("measured_value");
-  await expect(card).toContainText("Aggregate monitoring");
+  await expect(card).not.toContainText("contact_email");
+  await expect(card).toContainText("Custom SQL Input");
   dialog = await editCheck(page, "id_completeness");
   const expression = dialog.getByLabel("SQL expression", { exact: true });
   await selectOption(page, dialog, "Definition", "Native");
@@ -465,11 +465,11 @@ test("SQL definition and aggregate input stay in the detail dialog and autosave"
     query,
   );
   await selectOption(page, dialog, "Definition", "SQL expression");
-  await expect(expression).toHaveValue("measured_value >= 0.95");
-  await expression.fill("measured_value > 0");
+  await expect(expression).toHaveValue("contact_email IS NOT NULL");
+  await expression.fill("LENGTH(contact_email) > 0");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(readCheck("id_completeness").definition.expression).toBe(
-    "measured_value >= 0.95",
+    "contact_email IS NOT NULL",
   );
   const rate = page.getByRole("spinbutton", {
     name: "Maximum failure rate (%)",

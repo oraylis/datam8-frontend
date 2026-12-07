@@ -43,7 +43,7 @@ type Draft = {
   json: string;
   argumentMode: "fields" | "json";
   argumentRows: ArgumentEntry[];
-  aggregate: boolean;
+  customSqlInput: boolean;
   sql: string;
   onEmpty: "evaluate" | "no_data";
 };
@@ -147,7 +147,7 @@ export function EntityQualityEditor({
   saveError?: string | null;
 }) {
   const checks = quality?.checks || [];
-  const aggregateId = useId();
+  const customSqlInputId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const updateDraft = (patch: Partial<Draft>) =>
@@ -185,7 +185,7 @@ export function EntityQualityEditor({
       json: JSON.stringify(jsonValue, null, 2),
       argumentMode: "fields",
       argumentRows: argumentEntries(jsonValue),
-      aggregate: check?.input !== undefined,
+      customSqlInput: check?.input !== undefined,
       sql: check?.input?.query ?? "",
       onEmpty: check?.input?.onEmpty ?? "evaluate",
     });
@@ -237,7 +237,7 @@ export function EntityQualityEditor({
                 expression: draft.expression,
                 ...(draft.dialect.trim() ? { dialect: draft.dialect } : {}),
               },
-        ...(draft.execution === "monitoring" && draft.aggregate
+        ...(draft.execution === "monitoring" && draft.customSqlInput
           ? {
               input: {
                 type: "sql",
@@ -282,7 +282,7 @@ export function EntityQualityEditor({
                       {check.execution === "enforcement"
                         ? "Enforcement"
                         : check.input !== undefined
-                          ? "Aggregate monitoring"
+                          ? "Custom SQL Input"
                           : "Row monitoring"}
                       {" · "}
                       {check.severity === "warning"
@@ -375,7 +375,7 @@ export function EntityQualityEditor({
                       {
                         value: "enforcement",
                         label: "Enforcement",
-                        disabled: draft.aggregate,
+                        disabled: draft.customSqlInput,
                       },
                       { value: "monitoring", label: "Monitoring" },
                     ]}
@@ -386,7 +386,7 @@ export function EntityQualityEditor({
                     }
                   />
                 </label>
-                <label className="quality-aggregate-toggle quality-enabled-toggle">
+                <label className="quality-check-toggle quality-enabled-toggle">
                   <Checkbox
                     aria-label="Enabled"
                     checked={draft.enabled}
@@ -399,9 +399,11 @@ export function EntityQualityEditor({
                 <p className="full quality-field-help quality-execution-help">
                   {draft.execution === "enforcement"
                     ? "Checks prepared input before writing. Errors count toward the quality gate."
-                    : "Checks the written target and records metrics without changing target rows."}
-                  {draft.aggregate &&
-                    " Disable aggregation before selecting enforcement."}
+                    : draft.customSqlInput
+                      ? "Checks the rows returned by the SQL query and records metrics."
+                      : "Checks the written target and records metrics."}
+                  {draft.customSqlInput &&
+                    " Turn off Custom SQL Input before selecting enforcement."}
                 </p>
                 <label className="quality-field">
                   <span className="label-token">Severity</span>
@@ -449,21 +451,21 @@ export function EntityQualityEditor({
                   aria-label="Monitoring input"
                 >
                   <label
-                    className="quality-aggregate-toggle"
-                    htmlFor={aggregateId}
+                    className="quality-check-toggle"
+                    htmlFor={customSqlInputId}
                   >
                     <Checkbox
-                      id={aggregateId}
-                      aria-label="Aggregated check with SQL"
-                      checked={draft.aggregate}
+                      id={customSqlInputId}
+                      aria-label="Custom SQL Input"
+                      checked={draft.customSqlInput}
                       onCheckedChange={(checked) =>
-                        updateDraft({ aggregate: checked === true })
+                        updateDraft({ customSqlInput: checked === true })
                       }
                     />
-                    Aggregate results with a SQL query
+                    Custom SQL Input
                   </label>
-                  {draft.aggregate && (
-                    <div className="form-grid quality-rule-fields quality-aggregate-fields">
+                  {draft.customSqlInput && (
+                    <div className="form-grid quality-rule-fields quality-sql-input-fields">
                       <label className="full quality-field">
                         <span className="label-token">SQL query *</span>
                         <Textarea
@@ -472,14 +474,14 @@ export function EntityQualityEditor({
                           className="quality-sql-editor font-mono"
                           value={draft.sql}
                           placeholder={
-                            "SELECT COUNT(*) AS checked_rows,\n       COUNT(Email) * 1.0 / NULLIF(COUNT(*), 0) AS measured_value\nFROM {target}"
+                            "SELECT CustomerId, Email AS contact_email\nFROM {target}\nWHERE IsActive = true"
                           }
                           onChange={(e) => updateDraft({ sql: e.target.value })}
                         />
                         <span className="quality-field-help">
-                          Return one row with <code>checked_rows</code> and{" "}
-                          <code>measured_value</code>. Use{" "}
-                          <code>{"{target}"}</code> for the current target.
+                          The check uses the rows and columns returned by this
+                          query. Use <code>{"{target}"}</code> for the current
+                          target table.
                         </span>
                       </label>
                       <label className="quality-field">
@@ -490,7 +492,7 @@ export function EntityQualityEditor({
                           options={[
                             {
                               value: "evaluate",
-                              label: "Evaluate the condition",
+                              label: "Run the check",
                             },
                             {
                               value: "no_data",
@@ -504,8 +506,9 @@ export function EntityQualityEditor({
                           }
                         />
                         <span className="quality-field-help">
-                          Applies when <code>checked_rows = 0</code>. The result
-                          contract is always checked.
+                          Applies when the query returns zero rows. A query
+                          such as <code>SELECT COUNT(*)</code> still returns a
+                          row when its source is empty.
                         </span>
                       </label>
                     </div>
@@ -569,8 +572,8 @@ export function EntityQualityEditor({
                     className="quality-sql-editor font-mono"
                     value={draft.expression}
                     placeholder={
-                      draft.aggregate
-                        ? "COALESCE(measured_value >= 0.95, FALSE)"
+                      draft.customSqlInput
+                        ? "contact_email IS NOT NULL"
                         : "CustomerId IS NOT NULL"
                     }
                     onChange={(e) =>
@@ -578,8 +581,14 @@ export function EntityQualityEditor({
                     }
                   />
                   <span className="quality-field-help">
-                    Define NULL handling explicitly, for example{" "}
-                    <code>COALESCE(Amount &gt;= 0, FALSE)</code>.
+                    {draft.customSqlInput ? (
+                      "Use the column names returned by the SQL query."
+                    ) : (
+                      <>
+                        Define NULL handling explicitly, for example{" "}
+                        <code>COALESCE(Amount &gt;= 0, FALSE)</code>.
+                      </>
+                    )}
                   </span>
                 </label>
               ) : draft.format === "json" ? (

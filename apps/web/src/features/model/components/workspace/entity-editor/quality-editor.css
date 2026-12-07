@@ -313,13 +313,13 @@
   padding-block: 12px;
   border-block: 1px solid hsl(var(--ui-border));
 }
-.quality-aggregate-toggle {
+.quality-check-toggle {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 12px;
 }
-.quality-aggregate-fields {
+.quality-sql-input-fields {
   padding-top: 12px;
 }
 .quality-rule-footer {

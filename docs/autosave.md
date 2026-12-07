@@ -221,12 +221,12 @@ form fields local and commit only on Save. Cancel does not modify other checks.
 Invalid structure, IDs or percentages keep the entity dirty; generation flushes
 saves and refuses unresolved changes.
 
-The Quality section lists multiple checks with execution, severity, row/aggregate
-kind, an expression preview and Edit/Duplicate/Delete actions. The detail dialog
-uses fixed fields; monitoring can enable an aggregate query and its on-empty
-behavior. Mode changes never silently discard SQL. SQL expressions and queries
-use monospace text inputs. Aggregate help explains the two result columns and
-that the expression checks the query result, for example `measured_value >= 0.95`.
+The Quality section lists each check with its execution type and severity.
+Monitoring checks can use the target table or enable Custom SQL Input in the
+detail dialog. The check uses the columns returned by the query. For example,
+after selecting `Email AS contact_email`, use `contact_email IS NOT NULL` as
+the check expression. The empty-input setting applies when the query returns
+zero rows. Changing the definition type keeps the query in the dialog draft.
 
 The [canonical quality contract](../submodules/datam8-generator/docs/backend-contract.md#entity-quality-requirements)
 defines validation and defaults. The solution owns SQL resolution and native rule

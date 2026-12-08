@@ -7,6 +7,29 @@ import {
 } from "./applyBaseRenameRefs";
 
 describe("base rename references", () => {
+  it("updates references on the latest cached entity without dropping its pending edits", () => {
+    const latestEntity: any = {
+      relPath: "model/020_gold/customer.json",
+      content: {
+        description: "Unsaved editor draft",
+        attributes: [{ attributeType: "oldAttribute" }],
+        sources: [{ dataSource: "oldSource" }],
+      },
+    };
+
+    const result = applyBaseNameRenamesToModelEntities(
+      [latestEntity],
+      "attributeTypes",
+      [{ oldName: "oldAttribute", newName: "newAttribute" }],
+    );
+
+    expect(result.updatedEntities[0].content).toMatchObject({
+      description: "Unsaved editor draft",
+      attributes: [{ attributeType: "newAttribute" }],
+      sources: [{ dataSource: "oldSource" }],
+    });
+  });
+
   it("updates model references for attribute types, data types, and data sources", () => {
     const entity: any = {
       relPath: "model/020_gold/customer.json",

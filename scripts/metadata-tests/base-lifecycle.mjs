@@ -254,9 +254,9 @@ export async function baseLifecycle(page, fixture, report) {
         await choose(page, editor.getByRole('combobox'), 'LifecycleProperties');
       }, () => waitFor(() => item(renamed)?.property, file).toBe('LifecycleProperties'));
       await measureRequired(report, descriptor('assign-sub-property', renamed), async () => {
-        await assignProperty(page, 'LifecycleProperties', 'LifecyclePropertyValues', 'Add sub property', editor);
+        await assignProperty(page, 'Tier', 'Silver', 'Add sub property', editor);
       }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
-        { property: 'LifecycleProperties', value: 'LifecyclePropertyValues' },
+        { property: 'Tier', value: 'Silver' },
       ]));
       const attributes = editor.locator('.dm8-framed-card').filter({ hasText: 'Attributes' });
       await measureRequired(report, descriptor('add-value-attribute', renamed), () => button(attributes, 'Add Attribute').click(), async () => {
@@ -391,12 +391,18 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
     const key = label.replaceAll(' ', '').replace(/^./, char => char.toLowerCase());
     const item = () => readJson(fixturePath(fixture, file))[key]?.find(entry => entry.name === name);
     const saved = await measureRequired(report, {
-      operation: 'delete-after-generation-and-reload', entityType: label, entity: name, files: [file],
+      operation: 'delete-after-generation-and-reload', entityType: label, entity: name,
+      files: [file, ...(label === 'Properties' ? [fileFor('Property Values')] : [])],
     }, async () => {
       await row(page, display).hover();
       await page.getByLabel('Delete ' + display, { exact: true }).click();
     }, async () => {
       await waitFor(() => item()?.name, file).toBeUndefined();
+      if (label === 'Properties') {
+        const values = readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues;
+        expect(values.filter(value => value.property === name)).toEqual([]);
+        expect(values.map(value => [value.property, value.name])).toEqual([['Tier', 'Silver'], ['Tier', 'Gold']]);
+      }
       await expect(row(page, display)).toHaveCount(0);
     });
     if (!saved) return false;

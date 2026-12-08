@@ -32,9 +32,10 @@ async function attributes(page, model, report, entity, base) {
   });
   await measure(operation('assign-attribute-type'), async () => {
     await added.getByTitle('Open details', { exact: true }).click();
-    const control = added.getByText('Attribute Type', { exact: true }).locator('..').getByRole('combobox');
+    const dialog = page.getByRole('dialog', { name: 'Attribute Details' });
+    const control = dialog.getByText('Attribute Type', { exact: true }).locator('..').getByRole('combobox');
     await choose(page, control, base.attributeType);
-    await added.getByTitle('Open details', { exact: true }).click();
+    await button(dialog, 'Save').click();
   }, async () => {
     await waitFor(() => model.read(entity).attributes[1]?.attributeType).toBe(base.attributeType);
   });

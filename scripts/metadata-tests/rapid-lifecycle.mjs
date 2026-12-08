@@ -142,8 +142,6 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   };
   try {
     await waitForStableSaves();
-    await selectModel(page, customer.name);
-    await waitForStableSaves();
   } finally {
     page.off('request', trackSave);
     page.off('requestfinished', settleSave);
@@ -153,6 +151,8 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const functionFile = 'Model/' + customer.folder + '/MetadataRapid.py';
   const renamedFunction = 'Model/' + customer.folder + '/MetadataRapidRenamed.py';
   const renamedEntity = { ...customer, name: 'MetadataRapidCustomer' };
+  const order = fixture.entities.get('Order');
+  const orderFile = entityFile(order);
   const draftCode = '# Updated while renaming the transformation' + '\n';
   const entityCode = '# Updated just before the entity rename' + '\n';
   const steps = page.locator('.entity-transformations-table .value-row');
@@ -160,14 +160,20 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const stepName = step.locator('input').first();
   const code = step.locator('textarea');
   await measureRequired(report, {
-    ...model.descriptor('prepare-function', customer, [entityFile(customer), functionFile]),
+    ...model.descriptor('prepare-function', customer, [entityFile(customer), functionFile, orderFile]),
     entityType: 'Function',
   }, async () => {
+    await selectModel(page, customer.name);
     await button(page, 'Transformations').click();
     await button(page, 'Add Step').click();
     await fillAndBlur(stepName, 'MetadataRapid');
     await choose(page, step.getByRole('combobox'), 'function');
-  }, () => waitFor(() => fs.existsSync(fixturePath(fixture, functionFile))).toBe(true));
+  }, async () => {
+    await waitFor(() => fs.existsSync(fixturePath(fixture, functionFile))).toBe(true);
+    await waitFor(() => model.read(order).description).toBe('Persisted across the Base and Model editors');
+    await waitFor(() => model.read(order).attributes.map(attribute => attribute.name))
+      .toEqual(['FastSecond', 'OrderId', 'CustomerId', 'OrderDate', 'FastFirst']);
+  });
 
   await measureRequired(report, {
     ...model.descriptor('edit-code-and-rename-function', customer, [entityFile(customer), functionFile, renamedFunction]),

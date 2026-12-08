@@ -1,0 +1,87 @@
+name: Desktop metadata tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Test scenario
+        type: choice
+        options: [lifecycle, stress]
+        default: lifecycle
+      profile:
+        description: Starting model size
+        type: choice
+        options: [small, medium, large]
+        default: small
+      seed:
+        description: Unsigned 32-bit random seed
+        type: string
+        default: '63829'
+      operations:
+        description: Stress operation count (empty uses the profile default)
+        type: string
+        required: false
+      editing:
+        description: Stress editing pattern
+        type: choice
+        options: [mixed, sequential, rapid]
+        default: mixed
+      keep-failed-solution:
+        description: Include the synthetic solution when the test fails
+        type: boolean
+        default: false
+  schedule:
+    - cron: '15 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    # Enable the nightly Medium run after the Windows suite is stable.
+    if: github.event_name == 'workflow_dispatch' || vars.DATAM8_METADATA_NIGHTLY == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      METADATA_MODE: ${{ github.event_name == 'schedule' && 'stress' || inputs.mode }}
+      METADATA_PROFILE: ${{ github.event_name == 'schedule' && 'medium' || inputs.profile }}
+      METADATA_SEED: ${{ inputs.seed || '63829' }}
+      METADATA_OPERATIONS: ${{ inputs.operations }}
+      METADATA_EDITING: ${{ inputs.editing || 'mixed' }}
+      METADATA_KEEP_FAILED_SOLUTION: ${{ inputs['keep-failed-solution'] }}
+    steps:
+      - name: Checkout pinned repository and submodules
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.11.0'
+          enable-cache: true
+          cache-dependency-glob: submodules/datam8-generator/uv.lock
+      - run: npm ci
+      - name: Prepare the pinned Generator
+        working-directory: submodules/datam8-generator
+        run: uv sync --frozen --all-extras
+      - name: Run desktop metadata tests
+        shell: pwsh
+        run: |
+          $metadataArgs = @('--mode', $env:METADATA_MODE, '--profile', $env:METADATA_PROFILE, '--seed', $env:METADATA_SEED, '--editing', $env:METADATA_EDITING)
+          if ($env:METADATA_OPERATIONS) { $metadataArgs += @('--operations', $env:METADATA_OPERATIONS) }
+          if ($env:METADATA_KEEP_FAILED_SOLUTION -eq 'true') { $metadataArgs += '--keep-failed-solution' }
+          npm run test:desktop:metadata -- @metadataArgs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: desktop-metadata-${{ env.METADATA_MODE }}-${{ env.METADATA_PROFILE }}
+          path: artifacts/desktop-metadata-results
+          if-no-files-found: warn
+          retention-days: 7

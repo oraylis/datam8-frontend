@@ -38,11 +38,11 @@ entities: Customer, Product, Order and OrderItem.
 
 | Area | UI coverage | Verification and scope |
 | --- | --- | --- |
-| Data Types | Create, edit, rename, flags, target mapping add/edit/remove, delete | Uses configured Generator target names and checks referenced model attributes |
+| Data Types | Create, edit, rename, flags, configured target mapping edit, delete | Add/remove target mapping is unavailable while every configured target already has its required mapping |
 | Attribute Types | Create, edit, rename, default type, unit, length, precision, scale, relation/property flags, delete | Checks referenced model attributes |
 | Data Source Types | Create, edit, rename, connector link, source type mapping add/edit/remove, delete | Links the built-in local CSV connector; no credentials or external service required |
-| Data Sources | Create, edit, rename, mapping add/edit/remove, property assignment, delete | Uses local CSV data for the Import Wizard; existing source type rename is checked |
-| Properties and Values | Create, edit, rename, scopes add/edit/remove, value attributes add/edit/remove, nested assignments, delete | Checks assignments and their references across supported scopes |
+| Data Sources | Create, edit, rename, property assignment, delete | Uses local CSV data for the Import Wizard; existing source type rename is checked |
+| Properties and Values | Create, edit, rename, configure supported scopes, value attributes add/edit/remove, nested assignments, delete | Checks assignments across entity, folder, property-value, data-source, data-product, data-module and zone scopes |
 | Zones and Data Products | Rename and move populated zone both ways; product/module create, edit, rename and delete | Checks folder metadata and model paths after refactors |
 | Model entities | Wizard create/import, edit, clone, rename, individual and multi-select move/delete | New Base entities are assigned to UI-created Model entities; relationship endpoints are created in the UI |
 | Attributes | Create, rename, data/attribute type, property, detail fields, flags, expression, bulk edit, reorder, delete | Row selectors exclude the header and resolve by attribute name |

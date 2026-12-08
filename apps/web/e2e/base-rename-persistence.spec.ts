@@ -573,9 +573,9 @@ test("renaming a shared Function saves the move before writing the edited source
   });
   expect(readFileSync(fixturePath("Model/Shared/normalize.py"), "utf8")).toBe("# shared original\n");
   expect(readJson("Model/Core/SharedReader.json").transformations[0].function.source).toBe("../Shared/normalize.py");
+  await expect.poll(() => mutations.map((mutation) => mutation.path)).toContain("/functions/14/1");
   const paths = mutations.map((mutation) => mutation.path);
   expect(paths.filter((pathname) => pathname.endsWith("/move"))).toEqual(["/functions/14/1/move"]);
-  expect(paths).toContain("/functions/14/1");
   expect(paths.indexOf("/functions/14/1/move")).toBeLessThan(paths.indexOf("/model/save"));
   expect(paths.indexOf("/model/save")).toBeLessThan(paths.indexOf("/functions/14/1"));
   expect(mutations.every((mutation) => mutation.status < 400)).toBe(true);

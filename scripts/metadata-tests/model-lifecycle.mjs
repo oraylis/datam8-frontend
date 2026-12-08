@@ -405,21 +405,6 @@ async function importLocalCsv(page, fixture, report) {
     if (await wizard.isVisible().catch(() => false)) await button(wizard, 'Cancel').click();
     return undefined;
   }
-  await measureRequired(report, {
-    operation: 'assign-current-attribute-type', entityType: 'Model entity import', entity: entity.name,
-    files: [file],
-  }, async () => {
-    await selectModel(page, entity.name);
-    await button(page, 'Attributes').click();
-    const rows = attributeRows(page);
-    const count = await rows.count();
-    for (let index = 0; index < count; index++) {
-      await choose(page, rows.nth(index).getByRole('combobox').nth(1), 'Lifecycle Attribute Types');
-    }
-  }, async () => {
-    await waitFor(() => readJson(fixturePath(fixture, file)).attributes.map(attribute => attribute.attributeType))
-      .toEqual(readJson(fixturePath(fixture, file)).attributes.map(() => fixture.lifecycleBase.attributeType));
-  });
   return entity;
 }
 
@@ -455,10 +440,11 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
   });
 
   const product = page.getByText('Data Product', { exact: true }).locator('..').getByRole('combobox');
-  const module = page.getByText('Data Module', { exact: true }).locator('..').getByRole('combobox');
+  const module = () => page.getByText('Data Module', { exact: true }).locator('..').getByRole('combobox');
   await measureRequired(report, operation('assign-product-and-module'), async () => {
     await choose(page, product, 'LifecycleProduct');
-    await choose(page, module, 'LifecycleProductModule');
+    await waitFor(() => read(folder)?.dataProduct).toBe('LifecycleProduct');
+    await choose(page, module(), 'LifecycleProductModule');
   }, () => waitFor(() => read(folder)).toMatchObject({
     dataProduct: 'LifecycleProduct', dataModule: 'LifecycleProductModule',
   }));

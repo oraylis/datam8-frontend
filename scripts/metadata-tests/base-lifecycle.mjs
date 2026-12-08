@@ -391,10 +391,18 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
     if (!name) continue;
     await openBase(page, label);
     const file = fileFor(label);
+    if (label === 'Property Values' && (!fixture.lifecycleArchiveFolder || !fixture.lifecycleArchiveEntity)) {
+      throw new Error('Property Value deletion requires the completed nested folder lifecycle.');
+    }
     const propertyReferenceFiles = label === 'Property Values' ? [
-      'Model/Core/LifecycleArchive/.properties.json',
-      'Model/Core/LifecycleArchive/Nested/LifecycleRenamed_copy_renamed.json',
+      'Model/Core/' + fixture.lifecycleArchiveFolder + '/.properties.json',
+      entityFile(fixture.lifecycleArchiveEntity),
     ] : [];
+    if (label === 'Property Values') {
+      for (const referenceFile of propertyReferenceFiles) {
+        expect(fs.existsSync(fixturePath(fixture, referenceFile)), 'Expected live property reference file: ' + referenceFile).toBe(true);
+      }
+    }
     const key = label.replaceAll(' ', '').replace(/^./, char => char.toLowerCase());
     const item = () => readJson(fixturePath(fixture, file))[key]?.find(entry => entry.name === name);
     const saved = await measureRequired(report, {

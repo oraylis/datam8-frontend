@@ -267,6 +267,7 @@ try {
   if (suite === 'lifecycle') {
     await runPhase('base-lifecycle', () => baseLifecycle(page, fixture, report));
     await runPhase('base-checkpoint', () => checkpoint('base'));
+    await runPhase('reload-after-base-refactor', reload);
     await runPhase('duplicate-name-conflict', duplicateNameConflict);
     await runPhase('model-lifecycle', () => modelLifecycle(page, fixture, model, report));
     const entities = [fixture.entities.get('Customer'), fixture.entities.get('Order')];

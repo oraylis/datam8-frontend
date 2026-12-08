@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
-import { assignProperty, button, choose, field, fillAndBlur, measureRequired, waitFor } from './ui.mjs';
+import {
+  assignProperty, attributeRows, button, choose, field, fillAndBlur, findAttributeRow,
+  measureRequired, selectModel, waitFor,
+} from './ui.mjs';
 
 const collections = [
   ['Data Types', 'dataTypes', 'DataType1'],
@@ -377,6 +380,45 @@ export async function baseLifecycle(page, fixture, report) {
   }, () => choose(page, editor.getByRole('combobox').first(), 'text'), async () => {
     await waitFor(() => readJson(fixturePath(fixture, fileFor('Attribute Types'))).attributeTypes[0]?.defaultType).toBe('text');
   });
+
+  const customer = fixture.entities.get('Customer');
+  const customerFile = entityFile(customer);
+  const renamedDataSource = 'LifecycleSource';
+  await openBase(page, 'Data Sources');
+  await row(page, 'FixtureSource').click();
+  await measureRequired(report, {
+    operation: 'rename-referenced', entityType: 'Data Sources', entity: 'FixtureSource',
+    files: [fileFor('Data Sources'), customerFile],
+  }, () => fillAndBlur(field(editor, 'Name *'), renamedDataSource), async () => {
+    await waitFor(() => readJson(fixturePath(fixture, fileFor('Data Sources'))).dataSources
+      .find(source => source.name === renamedDataSource)?.name).toBe(renamedDataSource);
+    await waitFor(() => readJson(fixturePath(fixture, customerFile)).sources[0]?.dataSource).toBe(renamedDataSource);
+  });
+
+  await selectModel(page, customer.name);
+  await button(page, 'Attributes').click();
+  const customerAttributes = attributeRows(page);
+  const customerId = await findAttributeRow(customerAttributes, 'CustomerId');
+  await customerId.getByTitle('Open details', { exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Attribute Details' });
+  const attributeType = details.getByText('Attribute Type', { exact: true }).locator('..').getByRole('combobox');
+  await expect(attributeType).toHaveText('Identifier');
+  await button(details, 'Cancel').click();
+  await button(page, 'Overview').click();
+  const description = page.getByPlaceholder('Describe this entity', { exact: true });
+  const updatedDescription = 'Edited after base reference renames';
+  await measureRequired(report, {
+    operation: 'edit-after-base-rename', entityType: 'Model entity', entity: customer.name,
+    files: [customerFile],
+  }, () => fillAndBlur(description, updatedDescription), async () => {
+    await waitFor(() => readJson(fixturePath(fixture, customerFile))).toMatchObject({
+      description: updatedDescription,
+      sources: [{ dataSource: renamedDataSource, sourceLocation: 'customers.csv' }],
+      attributes: [{ attributeType: 'LifecycleIdentifier' }],
+    });
+    customer.description = updatedDescription;
+  });
+
   await refactorPopulatedZone(page, fixture, report, editor);
 }
 

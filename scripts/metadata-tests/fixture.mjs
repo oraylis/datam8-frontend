@@ -136,6 +136,7 @@ export function seedMetadataFixture(fixture) {
       name,
       displayName: name,
       description: entity.description,
+      ...(name === 'Customer' ? { sources: [{ dataSource: 'FixtureSource', sourceLocation: 'customers.csv' }] } : {}),
       ...(definition.transformations ? { transformations: definition.transformations } : {}),
       ...(definition.properties ? { properties: definition.properties } : {}),
       attributes: definition.attributes.map((attributeName, i) => ({

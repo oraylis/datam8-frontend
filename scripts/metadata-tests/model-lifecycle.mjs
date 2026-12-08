@@ -117,8 +117,7 @@ async function attributes(page, model, report, entity, base) {
   });
   await measure(operation('delete'), async () => {
     const remove = (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Remove attribute', { exact: true });
-    await remove.focus();
-    await remove.press('Enter');
+    await remove.click();
   }, async () => {
     await waitFor(names).toEqual(['PrimaryKey']);
     await expect(rows).toHaveCount(1);

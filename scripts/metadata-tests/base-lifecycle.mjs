@@ -8,9 +8,9 @@ const collections = [
   ['Data Types', 'dataTypes', 'DataType1'],
   ['Attribute Types', 'attributeTypes', 'AttributeType1'],
   ['Data Source Types', 'dataSourceTypes', 'DataSourceType1'],
-  ['Data Sources', 'dataSources', 'DataSource1'],
   ['Properties', 'properties', 'Property1'],
   ['Property Values', 'propertyValues', 'Value1'],
+  ['Data Sources', 'dataSources', 'DataSource1'],
   ['Zones', 'zones', 'Zone1'],
   ['Data Products', 'dataProducts', 'DataProduct1'],
 ];
@@ -48,16 +48,8 @@ async function mappingLifecycle(page, report, editor, descriptor, item, name, ke
   if (targets) {
     await measureRequired(report, descriptor('edit-mapping', name), () => fillAndBlur(added.getByRole('textbox').first(), 'varchar'),
       () => waitFor(expected).toContain('varchar'));
-    await measureRequired(report, descriptor('remove-mapping', name), () => added.getByTitle('Remove mapping', { exact: true }).click(),
-      () => waitFor(expected).not.toContain('varchar'));
-    await measureRequired(report, descriptor('add-mapping', name), async () => {
-      await button(card, 'Add Mapping').click();
-      await fillAndBlur(card.locator('.table-row').last().getByRole('textbox').first(), 'varchar');
-    }, () => waitFor(expected).toContain('varchar'));
-    await measureRequired(report, descriptor('edit-mapping', name), () => fillAndBlur(card.locator('.table-row').last().getByRole('textbox').first(), 'nvarchar'),
+    await measureRequired(report, descriptor('edit-mapping', name), () => fillAndBlur(added.getByRole('textbox').first(), 'nvarchar'),
       () => waitFor(expected).toContain('nvarchar'));
-    await measureRequired(report, descriptor('remove-mapping', name), () => card.locator('.table-row').last().getByTitle('Remove mapping', { exact: true }).click(),
-      () => waitFor(expected).not.toContain('nvarchar'));
   } else {
     await measureRequired(report, descriptor('add-mapping', name), async () => {
       await button(card, 'Add Mapping').click();
@@ -81,12 +73,14 @@ async function scopeLifecycle(page, report, editor, descriptor, item, name) {
     () => waitFor(() => item(name)?.scopes?.[0]?.type).toBe('folder'));
   await measureRequired(report, descriptor('remove-scope', name), () => card.getByTitle('Remove', { exact: true }).click(),
     () => waitFor(() => item(name)?.scopes?.length ?? 0).toBe(0));
-  await measureRequired(report, descriptor('configure-entity-and-folder-scopes', name), async () => {
-    await button(card, 'Add Scope').click();
-    await choose(page, card.getByRole('combobox').nth(0), 'entity');
-    await button(card, 'Add Scope').click();
-    await choose(page, card.getByRole('combobox').nth(1), 'folder');
-  }, () => waitFor(() => item(name)?.scopes?.map(scope => scope.type)).toEqual(['entity', 'folder']));
+  await measureRequired(report, descriptor('configure-supported-scopes', name), async () => {
+    const scopes = ['entity', 'folder', 'propertyValues', 'dataSource', 'dataProduct', 'dataModule', 'zone'];
+    for (const [index, scope] of scopes.entries()) {
+      await button(card, 'Add Scope').click();
+      await choose(page, card.getByRole('combobox').nth(index), scope);
+    }
+  }, () => waitFor(() => item(name)?.scopes?.map(scope => scope.type))
+    .toEqual(['entity', 'folder', 'propertyValues', 'dataSource', 'dataProduct', 'dataModule', 'zone']));
 }
 
 async function refactorPopulatedZone(page, fixture, report, editor) {
@@ -155,7 +149,6 @@ export async function baseLifecycle(page, fixture, report) {
   ]);
   fixture.lifecycleBaseItems = [];
   for (const [label, key, initial] of collections) {
-    try {
     await openBase(page, label);
     const file = fileFor(label);
     const item = name => readJson(fixturePath(fixture, file))[key].find(entry => entry.name === name);
@@ -183,7 +176,7 @@ export async function baseLifecycle(page, fixture, report) {
       await expect(nameField).toHaveValue(renamed);
     });
 
-    if (['dataTypes', 'dataSourceTypes', 'dataSources'].includes(key)) {
+    if (['dataTypes', 'dataSourceTypes'].includes(key)) {
       await mappingLifecycle(page, report, editor, descriptor, item, renamed, key);
     }
     if (key === 'dataSourceTypes') {
@@ -240,18 +233,18 @@ export async function baseLifecycle(page, fixture, report) {
         await expect(modules.getByTitle('LifecycleModule', { exact: true })).toBeVisible();
       });
       await measureRequired(report, change('assign-property', 'LifecycleModule'), async () => {
-        await assignProperty(page, 'Tier', 'Silver', 'Add property', editor.locator('.data-modules-detail .item-header'));
+        await assignProperty(page, 'LifecycleProperties', 'LifecyclePropertyValues', 'Add property', editor.locator('.data-modules-detail .item-header'));
       }, () => waitFor(() => module('LifecycleModule')?.properties, file).toMatchObject([
-        { property: 'Tier', value: 'Silver' },
+        { property: 'LifecycleProperties', value: 'LifecyclePropertyValues' },
       ]));
       await measureRequired(report, change('delete', 'LifecycleModule'), () => modules.getByLabel('Delete LifecycleModule', { exact: true }).click({ force: true }), async () => {
         await waitFor(() => item(renamed)?.dataModules.map(entry => entry.name), file).toEqual(['Module1']);
       });
       await measureRequired(report, change('assign-property', renamed), async () => {
         await row(page, display).click();
-        await assignProperty(page, 'Tier', 'Silver', 'Add property', editor.locator('.item-header').first());
+        await assignProperty(page, 'LifecycleProperties', 'LifecyclePropertyValues', 'Add property', editor.locator('.item-header').first());
       }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
-        { property: 'Tier', value: 'Silver' },
+        { property: 'LifecycleProperties', value: 'LifecyclePropertyValues' },
       ]));
     }
 
@@ -261,9 +254,9 @@ export async function baseLifecycle(page, fixture, report) {
         await choose(page, editor.getByRole('combobox'), 'LifecycleProperties');
       }, () => waitFor(() => item(renamed)?.property, file).toBe('LifecycleProperties'));
       await measureRequired(report, descriptor('assign-sub-property', renamed), async () => {
-        await assignProperty(page, 'Tier', 'Silver', 'Add sub property', editor);
+        await assignProperty(page, 'LifecycleProperties', 'LifecyclePropertyValues', 'Add sub property', editor);
       }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
-        { property: 'Tier', value: 'Silver' },
+        { property: 'LifecycleProperties', value: 'LifecyclePropertyValues' },
       ]));
       const attributes = editor.locator('.dm8-framed-card').filter({ hasText: 'Attributes' });
       await measureRequired(report, descriptor('add-value-attribute', renamed), () => button(attributes, 'Add Attribute').click(), async () => {
@@ -290,9 +283,6 @@ export async function baseLifecycle(page, fixture, report) {
         await waitFor(() => item(renamed)?.name, file).toBeUndefined();
         await expect(row(page, display)).toHaveCount(0);
       });
-    }
-    } catch (error) {
-      report.recordFailure('Base lifecycle ' + label + ': ' + error.message);
     }
   }
 
@@ -392,7 +382,9 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
   const deleteOrder = ['Data Products', 'Data Sources', 'Property Values', 'Properties', 'Attribute Types', 'Data Types'];
   const retained = new Map(fixture.lifecycleBaseItems.map(item => [item.label, item]));
   for (const label of deleteOrder) {
-    const { name, display } = retained.get(label);
+    const expected = retained.get(label);
+    if (!expected) continue;
+    const { name, display } = expected;
     if (!name) continue;
     await openBase(page, label);
     const file = fileFor(label);

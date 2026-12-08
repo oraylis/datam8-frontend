@@ -42,7 +42,17 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const displayName = 'Interleaved metadata';
   const description = page.getByPlaceholder('Describe this entity', { exact: true });
   const control = Promise.withResolvers();
+  const savesInFlight = new Set();
   let held = false;
+  const trackSave = request => {
+    if (request.request().method() === 'POST' && new URL(request.url()).pathname === '/model/save') {
+      savesInFlight.add(request);
+    }
+  };
+  const settleSave = request => savesInFlight.delete(request);
+  page.on('request', trackSave);
+  page.on('requestfinished', settleSave);
+  page.on('requestfailed', settleSave);
   const route = async request => {
     if (!held && request.request().method() === 'POST') {
       held = true;
@@ -110,6 +120,28 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await expect(description).toHaveValue(last);
   });
   if (saved) entity.description = last;
+
+  const modelFile = fixturePath(fixture, entityFile(entity));
+  let previousSnapshot = '';
+  let stableSnapshots = 0;
+  try {
+    await expect.poll(async () => {
+      const unsaved = await page.evaluate(async () => {
+        const response = await fetch(window.desktop.apiBase + '/model/unsaved');
+        if (!response.ok) throw new Error('Unable to check pending model saves: ' + response.status);
+        return response.json();
+      });
+      const snapshot = fs.readFileSync(modelFile, 'utf8');
+      stableSnapshots = snapshot === previousSnapshot ? stableSnapshots + 1 : 0;
+      previousSnapshot = snapshot;
+      return savesInFlight.size === 0 && unsaved.count === 0 && stableSnapshots >= 2;
+    }, { timeout: 15_000, intervals: [100, 200, 300, 500] }).toBe(true);
+    await expect(page.locator('.worktab__dot')).toHaveCount(0);
+  } finally {
+    page.off('request', trackSave);
+    page.off('requestfinished', settleSave);
+    page.off('requestfailed', settleSave);
+  }
 
   const customer = fixture.entities.get('Customer');
   const functionFile = 'Model/' + customer.folder + '/MetadataRapid.py';

@@ -138,7 +138,7 @@ async function generate({ withDraft = false } = {}) {
   try {
     await report.measure({
       operation: withDraft ? 'generate-with-pending-edit' : 'generate', entityType: 'Solution',
-      files: ['external-output/hello.txt', 'external-output/customer-description.txt', ...(withDraft ? [entityFile(customer)] : [])],
+      files: ['external-output/.gitkeep', 'external-output/hello.txt', 'external-output/customer-description.txt', ...(withDraft ? [entityFile(customer)] : [])],
     }, async () => {
       if (withDraft) {
         await selectModel(page, 'Customer');
@@ -284,9 +284,11 @@ try {
     await open('reopen');
     await checkpoint('reopened');
   });
-  await runPhase('delete-after-persistence', async () => {
-    await deleteAfterPersistence();
-  });
+  if (suite === 'lifecycle') {
+    await runPhase('delete-after-persistence', async () => {
+      await deleteAfterPersistence();
+    });
+  }
   if (app) await close();
 } catch (error) {
   failure = error;

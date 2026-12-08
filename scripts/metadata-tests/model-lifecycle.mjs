@@ -342,7 +342,7 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
 async function importLocalCsv(page, fixture, report) {
   const entity = { name: 'ImportedCustomers', folder: primary, displayName: 'ImportedCustomers' };
   const file = entityFile(entity);
-  return report.measure({
+  const imported = await report.measure({
     operation: 'import-local-csv', entityType: 'Model entity import', entity: entity.name,
     files: [file], details: { dataSource: 'FixtureSource', source: 'customers.csv' },
   }, async () => {
@@ -370,6 +370,12 @@ async function importLocalCsv(page, fixture, report) {
     entity.description = readJson(fixturePath(fixture, file)).description;
     fixture.entities.set(entity.name, entity);
   });
+  if (!imported) {
+    const wizard = page.getByRole('dialog', { name: 'Create Model Entity' });
+    if (await wizard.isVisible().catch(() => false)) await button(wizard, 'Cancel').click();
+    return undefined;
+  }
+  return entity;
 }
 
 async function folderLifecycle(page, fixture, model, report, entity, base) {

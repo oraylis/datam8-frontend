@@ -120,11 +120,11 @@ jobs:
         if: always()
         shell: pwsh
         env:
-          LIFECYCLE: ${{ steps.lifecycle.conclusion }}
-          PERSISTENCE: ${{ steps.persistence.conclusion }}
-          WORKSPACE: ${{ steps.workspace.conclusion }}
-          GENERATOR: ${{ steps.generator.conclusion }}
-          FRONTEND: ${{ steps.frontend.conclusion }}
+          LIFECYCLE: ${{ steps.lifecycle.outcome }}
+          PERSISTENCE: ${{ steps.persistence.outcome }}
+          WORKSPACE: ${{ steps.workspace.outcome }}
+          GENERATOR: ${{ steps.generator.outcome }}
+          FRONTEND: ${{ steps.frontend.outcome }}
         run: |
           $results = [ordered]@{
             'Sales metadata lifecycle' = $env:LIFECYCLE

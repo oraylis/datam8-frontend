@@ -101,6 +101,12 @@ run captures a screenshot where the renderer is available. Pass
 `--keep-failed-solution` to include the synthetic solution. The copied
 descriptor points generation at a directory inside the copy.
 
+An operation failure is recorded and does not stop later operations in the
+scenario. The runner continues through remaining phases where the desktop
+workspace is available, then returns a failing exit code if any assertion or
+phase failed. The report lists each failed operation and any recovery attempts;
+this keeps the CI gate honest while preserving later test results.
+
 The [Windows workflow](../.github/workflows/metadata-tests.yml) has manual
 dispatch, an opt-in Medium nightly run and a PR matrix. Drafts leave execution
 pending. Marking the Metadata PR ready starts the matrix. The required review

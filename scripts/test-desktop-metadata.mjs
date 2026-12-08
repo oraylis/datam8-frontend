@@ -81,7 +81,7 @@ const tempRoot = fs.realpathSync.native(os.tmpdir());
 const temp = fs.mkdtempSync(path.join(tempRoot, 'datam8-metadata-'));
 if (path.dirname(temp) !== tempRoot) throw new Error('Unexpected temporary directory.');
 
-let app, page, fixture, report, failure, tracing, fault;
+let app, page, fixture, report, failure, tracing, fault, model;
 const diagnostics = [];
 
 async function launch() {
@@ -102,6 +102,7 @@ async function launch() {
   page.setDefaultTimeout(15_000);
   const port = await page.evaluate(() => new URL(window.desktop.apiBase).port);
   await report.attach(page, port);
+  model = modelActions(page, fixture, report);
   tracing = true;
 }
 
@@ -195,7 +196,7 @@ async function generate({ withDraft = false } = {}) {
 async function close() {
   const pids = await backendPids(app);
   try {
-    await report.stopTrace(page, false);
+    await report.stopTrace(page, report.hasFailures || Boolean(failure));
   } finally {
     tracing = false;
   }
@@ -217,8 +218,48 @@ async function restart(operation, files) {
   await close();
   await launch();
   await open(operation, files);
-  await checkpoint(operation);
+  try {
+    await checkpoint(operation);
+  } catch (error) {
+    report.recordFailure('Checkpoint after ' + operation + ': ' + error.message);
+    report.rebaseline();
+  }
   return page;
+}
+
+async function restoreAfterFailure(label) {
+  if (app && page && !page.isClosed()) await close();
+  else {
+    await app?.close();
+    app = undefined;
+    page = undefined;
+    tracing = false;
+  }
+  await launch();
+  await selectSolutionFile(app, fixture.solution);
+  await page.getByTitle('Open', { exact: true }).click();
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()),
+    { timeout: 70_000 }).toContain(fixture.solution);
+  await selectModel(page, 'Customer');
+  report.rebaseline();
+  diagnostics.push({ phase: 'restore-after-' + label, result: 'reopened the fixture solution' });
+}
+
+async function runPhase(label, action) {
+  try {
+    await action();
+  } catch (error) {
+    const message = 'Phase ' + label + ': ' + error.message;
+    report.recordFailure(message);
+    failure = preserveFailure(failure, new Error(message), diagnostics, label);
+    try {
+      await restoreAfterFailure(label);
+    } catch (restoreError) {
+      const restoreMessage = 'Restore after ' + label + ' failed: ' + restoreError.message;
+      report.recordFailure(restoreMessage);
+      failure = preserveFailure(failure, new Error(restoreMessage), diagnostics, 'restore-' + label);
+    }
+  }
 }
 
 try {
@@ -226,40 +267,45 @@ try {
   if (configuration.mode === 'recovery') fault = configureTransactionFault(temp, fixture.solution);
   report = createReport(directory, configuration, fixture, runStarted);
   await launch();
-  await open('open');
-  await checkpoint('opened');
+  await runPhase('initial-open', async () => {
+    await open('open');
+    await checkpoint('opened');
+  });
 
-  const model = modelActions(page, fixture, report);
   if (configuration.mode === 'lifecycle') {
-    await solutionLifecycle(app, page, fixture, report);
-    await baseLifecycle(page, fixture, report);
-    await checkpoint('base');
-    await duplicateNameConflict();
-    await modelLifecycle(page, fixture, model, report);
+    await runPhase('solution-lifecycle', () => solutionLifecycle(app, page, fixture, report));
+    await runPhase('base-lifecycle', () => baseLifecycle(page, fixture, report));
+    await runPhase('base-checkpoint', () => checkpoint('base'));
+    await runPhase('duplicate-name-conflict', duplicateNameConflict);
+    await runPhase('model-lifecycle', () => modelLifecycle(page, fixture, model, report));
     const entities = [fixture.entities.get('Customer'), fixture.entities.get('Fixture0001')];
-    await rapidEdits(page, model, report, entities, [0, 1, 0, 1].map((index, i) => ({
+    await runPhase('lifecycle-rapid-edits', () => rapidEdits(page, model, report, entities, [0, 1, 0, 1].map((index, i) => ({
       entity: entities[index], description: 'Lifecycle tab edit ' + (i + 1),
-    })));
+    }))));
   } else if (configuration.mode === 'recovery') {
-    await persistenceRecovery({
+    await runPhase('persistence-recovery', () => persistenceRecovery({
       page, fixture, report, fault, restart,
       makeModel: currentPage => modelActions(currentPage, fixture, report),
-    });
+    }));
   } else {
-    if (configuration.editing === 'rapid') await interleavedEditorSaves(page, fixture, model, report);
-    await stressMetadata(page, fixture, model, report, configuration, checkpoint, reload);
+    if (configuration.editing === 'rapid') {
+      await runPhase('interleaved-editor-saves', () => interleavedEditorSaves(page, fixture, model, report));
+    }
+    await runPhase('stress-metadata', () => stressMetadata(page, fixture, model, report, configuration, checkpoint, reload));
   }
-  await checkpoint('edited');
-  await generate({ withDraft: configuration.mode === 'lifecycle' || configuration.editing === 'rapid' });
-  await reload();
-  await checkpoint('reloaded');
-  await close();
+  await runPhase('edited-checkpoint', () => checkpoint('edited'));
+  await runPhase('generator', () => generate({ withDraft: configuration.mode === 'lifecycle' || configuration.editing === 'rapid' }));
+  await runPhase('reload', reload);
+  await runPhase('reloaded-checkpoint', () => checkpoint('reloaded'));
+  if (app) await close();
 
-  await launch();
-  await open('reopen');
-  await checkpoint('reopened');
-  await validateOnDisk(fixture.solution);
-  await close();
+  await runPhase('cold-reopen', async () => {
+    await launch();
+    await open('reopen');
+    await checkpoint('reopened');
+    await validateOnDisk(fixture.solution);
+  });
+  if (app) await close();
 } catch (error) {
   failure = error;
   if (page && !page.isClosed()) {
@@ -284,6 +330,7 @@ try {
   await app?.close().catch(error => { failure = preserveFailure(failure, error, diagnostics, 'close'); });
   await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     .catch(error => { failure = preserveFailure(failure, error, diagnostics, 'cleanup'); });
+  if (report?.hasFailures && !failure) failure = new Error(report.failureSummary);
   const cleanMessage = message => report?.redact(message) ?? message;
   if (failure) console.error(cleanMessage(failure.message));
   try {

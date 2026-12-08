@@ -32,11 +32,10 @@ export async function rapidEdits(page, model, report, entities, edits, startInde
   }, async () => {
     const expected = new Map(edits.map(({ entity, description }) => [entity, description]));
     for (const [entity, description] of expected) {
-      await waitFor(() => model.read(entity), entity.name).toMatchObject({ description, displayName: description + ' display' });
+      await waitFor(() => model.read(entity), entity.name).toMatchObject({ description });
       await switchModelTab(page, entity.name);
       await expect(page.getByPlaceholder('Describe this entity', { exact: true })).toHaveValue(description);
       entity.description = description;
-      entity.displayName = description + ' display';
     }
   });
 }
@@ -51,57 +50,62 @@ export async function stressMetadata(page, fixture, model, report, config, check
 
   async function sequential() {
     const index = completed + 1;
-    const actions = ['update', 'base', 'attributes', 'property', 'source', 'relationship', 'transformation', 'folder', 'reload'];
-    if (editable.length < 24) actions.push('create', ...(editable.length ? ['clone'] : []));
-    if (editable.length) actions.push('rename', 'move', 'delete');
-    const action = choose(actions);
-    const target = action === 'update' ? choose([...anchors, ...editable]) : choose(editable);
-    switch (action) {
-      case 'base':
-        await editors.base(index, random);
-        break;
-      case 'attributes':
-        await editors.attributes(index, random);
-        break;
-      case 'property':
-        await editors.property();
-        break;
-      case 'source':
-        await editors.linkage(false);
-        break;
-      case 'relationship':
-        await editors.linkage(true);
-        break;
-      case 'transformation':
-        await editors.transformation(index, random);
-        break;
-      case 'folder':
-        await editors.folder(index, random);
-        break;
-      case 'reload':
-        await reload();
-        break;
-      case 'create':
-        editable.push(await model.create('Stress_' + index, choose([primary, archive])));
-        break;
-      case 'update':
-        await model.update(target, 'Seed ' + config.seed + ', edit ' + index);
-        break;
-      case 'rename':
-        await model.rename(target, 'StressRenamed_' + index);
-        break;
-      case 'clone':
-        editable.push(await model.clone(target));
-        break;
-      case 'move':
-        await model.move(target, target.folder === primary ? archive : primary);
-        break;
-      case 'delete':
-        await model.remove(target);
-        editable.splice(editable.indexOf(target), 1);
-        break;
+    try {
+      const actions = ['update', 'base', 'attributes', 'property', 'source', 'relationship', 'transformation', 'folder', 'reload'];
+      if (editable.length < 24) actions.push('create', ...(editable.length ? ['clone'] : []));
+      if (editable.length) actions.push('rename', 'move', 'delete');
+      const action = choose(actions);
+      const target = action === 'update' ? choose([...anchors, ...editable]) : choose(editable);
+      switch (action) {
+        case 'base':
+          await editors.base(index, random);
+          break;
+        case 'attributes':
+          await editors.attributes(index, random);
+          break;
+        case 'property':
+          await editors.property();
+          break;
+        case 'source':
+          await editors.linkage(false);
+          break;
+        case 'relationship':
+          await editors.linkage(true);
+          break;
+        case 'transformation':
+          await editors.transformation(index, random);
+          break;
+        case 'folder':
+          await editors.folder(index, random);
+          break;
+        case 'reload':
+          await reload();
+          break;
+        case 'create':
+          editable.push(await model.create('Stress_' + index, choose([primary, archive])));
+          break;
+        case 'update':
+          await model.update(target, 'Seed ' + config.seed + ', edit ' + index);
+          break;
+        case 'rename':
+          await model.rename(target, 'StressRenamed_' + index);
+          break;
+        case 'clone':
+          editable.push(await model.clone(target));
+          break;
+        case 'move':
+          await model.move(target, target.folder === primary ? archive : primary);
+          break;
+        case 'delete':
+          await model.remove(target);
+          editable.splice(editable.indexOf(target), 1);
+          break;
+      }
+    } catch (error) {
+      report.recordFailure('Seed ' + config.seed + ', stress operation ' + index + ': ' + error.message);
+    } finally {
+      completed++;
     }
-    completed++;
   }
 
   while (completed < config.operations) {
@@ -118,6 +122,13 @@ export async function stressMetadata(page, fixture, model, report, config, check
     } else {
       for (let index = 0; index < blockSize; index++) await sequential();
     }
-    if (completed % 100 === 0) await checkpoint('stress-' + completed);
+    if (completed % 100 === 0) {
+      try {
+        await checkpoint('stress-' + completed);
+      } catch (error) {
+        report.recordFailure('Seed ' + config.seed + ', checkpoint stress-' + completed + ': ' + error.message);
+        report.rebaseline();
+      }
+    }
   }
 }

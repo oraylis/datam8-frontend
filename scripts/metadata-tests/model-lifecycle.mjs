@@ -353,14 +353,33 @@ async function sharedFunction(page, fixture, model, report, entity) {
 
 export async function modelLifecycle(page, fixture, model, report) {
   const customer = fixture.entities.get('Customer');
-  const entity = await model.create('LifecycleEntity', primary);
-  await model.update(entity, 'Lifecycle description', 'Lifecycle display name');
-  await model.rename(entity, 'LifecycleRenamed');
-  await attributes(page, model, report, entity);
-  await sources(page, model, report, entity, customer);
-  await relationships(page, model, report, entity, customer);
-  await transformations(page, fixture, model, report, entity);
-  await folderLifecycle(page, fixture, model, report, entity);
-  await model.remove(entity);
-  await sharedFunction(page, fixture, model, report, customer);
+  let entity;
+  try {
+    entity = await model.create('LifecycleEntity', primary);
+    await model.update(entity, 'Lifecycle description', 'Lifecycle display name');
+    await model.rename(entity, 'LifecycleRenamed');
+  } catch (error) {
+    report.recordFailure('Model entity create, update or rename: ' + error.message);
+  }
+  if (entity) {
+    for (const [label, action] of [
+      ['attributes', () => attributes(page, model, report, entity)],
+      ['sources', () => sources(page, model, report, entity, customer)],
+      ['relationships', () => relationships(page, model, report, entity, customer)],
+      ['transformations', () => transformations(page, fixture, model, report, entity)],
+      ['folder lifecycle', () => folderLifecycle(page, fixture, model, report, entity)],
+      ['entity delete', () => model.remove(entity)],
+    ]) {
+      try {
+        await action();
+      } catch (error) {
+        report.recordFailure('Model lifecycle ' + label + ': ' + error.message);
+      }
+    }
+  }
+  try {
+    await sharedFunction(page, fixture, model, report, customer);
+  } catch (error) {
+    report.recordFailure('Shared Function lifecycle: ' + error.message);
+  }
 }

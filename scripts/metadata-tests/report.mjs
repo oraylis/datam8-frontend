@@ -52,6 +52,7 @@ async function backendMemoryKiB(pids) {
 export function createReport(directory, configuration, fixture, started) {
   const roots = { '': fixture.root, 'external-output/': fixture.externalOutput };
   const operations = [];
+  const runErrors = [];
   const memory = [];
   const requests = new Map();
   const events = [];
@@ -78,6 +79,12 @@ export function createReport(directory, configuration, fixture, started) {
 
   function confirmPersistence() {
     if (active) active.persistenceConfirmedAt = performance.now();
+  }
+
+  function rebaseline() {
+    previousFiles = fileStamps(roots);
+    hashes.clear();
+    for (const file of previousFiles.keys()) hashes.set(file, hash(file));
   }
 
 
@@ -230,12 +237,18 @@ export function createReport(directory, configuration, fixture, started) {
       return result;
     } catch (error) {
       try {
-        row.changedFiles ??= changedFiles(previousFiles, fileStamps(roots));
+        const after = fileStamps(roots);
+        row.changedFiles ??= changedFiles(previousFiles, after);
+        previousFiles = after;
+        for (const file of [...hashes.keys()]) if (!after.has(file)) hashes.delete(file);
+        for (const file of after.keys()) hashes.set(file, hash(file));
       } catch (snapshotError) {
         events.push({ type: 'snapshot-error', message: redact(snapshotError.message) });
       }
       row.error = redact(error.message);
-      throw new Error('Seed ' + configuration.seed + ', operation ' + row.index + ' (' + operation + ' ' + entityType + ' ' + entity + '): ' + row.error);
+      row.status = 'failed';
+      runErrors.push('Seed ' + configuration.seed + ', operation ' + row.index + ' (' + operation + ' ' + entityType + ' ' + entity + '): ' + row.error);
+      return undefined;
     } finally {
       active = undefined;
       row.uiEnded ??= performance.now();
@@ -253,11 +266,16 @@ export function createReport(directory, configuration, fixture, started) {
 
   function write(runError, diagnostics = []) {
     const measurements = operations.map(operationTiming);
-    const error = runError ? redact(runError.message) : null;
+    const failedOperations = measurements.filter(operation => operation.status === 'failed');
+    const error = runError ? redact(runError.message) : failedOperations.length
+      ? failedOperations.length + ' of ' + measurements.length + ' measured operations failed.' : null;
     const durationMs = round(performance.now() - started);
     const json = (file, value) => fs.writeFileSync(path.join(directory, file), redact(JSON.stringify(value, null, 2)) + '\n');
     const { operations: requestedOperations, ...run } = configuration;
-    json('measurements.json', { ...run, requestedOperations, durationMs, error, memory, operations: measurements, events, expectedEvents, diagnostics });
+    json('measurements.json', {
+      ...run, requestedOperations, durationMs, error, runErrors: runErrors.map(redact), memory,
+      operations: measurements, events, expectedEvents, diagnostics,
+    });
     fs.writeFileSync(path.join(directory, 'operations.jsonl'), measurements.map(row => redact(JSON.stringify({
       seed: configuration.seed, index: row.index, operation: row.operation, entityType: row.entityType,
       entity: row.entity, details: row.details, steps: row.steps, status: row.status, error: row.error,
@@ -309,12 +327,19 @@ export function createReport(directory, configuration, fixture, started) {
       'Expected backend errors: ' + expectedEvents.length + '. Controlled failure and delay scenarios are listed in measurements.json.',
       '',
       'The measurements include observed browser input, API timing and persistence acknowledgements. Verification, changed files and memory samples are in measurements.json.',
-      ...(error ? ['', 'Failed during operation ' + (measurements.at(-1)?.index ?? 'setup') + '. See measurements.json for details.'] : []),
+      ...(error ? ['', runError ? 'Run ended with an error. See measurements.json for details.' :
+        failedOperations.length + ' measured operations failed. See measurements.json for details.'] : []),
       '',
     ].join('\n');
     fs.writeFileSync(path.join(directory, 'summary.md'), summary);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
   }
 
-  return { attach, captureProcess, stopTrace, measure, sampleMemory, write, redact, events, assertUnchangedFiles, confirmPersistence };
+  return {
+    attach, captureProcess, stopTrace, measure, sampleMemory, write, redact, events, assertUnchangedFiles,
+    confirmPersistence, rebaseline,
+    recordFailure(message) { runErrors.push(redact(message)); },
+    get hasFailures() { return runErrors.length > 0; },
+    get failureSummary() { return runErrors.join('\n'); },
+  };
 }

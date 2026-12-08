@@ -181,7 +181,10 @@ export async function baseLifecycle(page, fixture, report) {
       });
     }
 
-    await report.measure(descriptor('delete', renamed), () => page.getByLabel('Delete ' + display, { exact: true }).click(), async () => {
+    await report.measure(descriptor('delete', renamed), async () => {
+      await row(page, display).hover();
+      await page.getByLabel('Delete ' + display, { exact: true }).click();
+    }, async () => {
       await waitFor(() => item(renamed)?.name, file).toBeUndefined();
       await expect(row(page, display)).toHaveCount(0);
     });

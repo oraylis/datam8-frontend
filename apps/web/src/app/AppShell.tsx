@@ -1216,6 +1216,11 @@ export function AppShell() {
         return inFolder(rel);
       });
       const folderMetadataToDelete = folderEntities.filter((entry) => inFolder(normalizeFolderPath(entry.folderPath || "")));
+      const nestedFoldersToDelete = [...folderMetadataToDelete].sort(
+        (left, right) =>
+          normalizeFolderPath(right.folderPath || "").split("/").length -
+          normalizeFolderPath(left.folderPath || "").split("/").length,
+      );
 
       if (options?.confirm !== false) {
         const proceed = await confirm({
@@ -1231,8 +1236,11 @@ export function AppShell() {
         if (entitiesToDelete.length > 0) {
           await deleteEntity(modelFolderLocatorFromFolderPath(normalized), { save: false });
         }
-        if (folderMetadataToDelete.some((entry) => normalizeFolderPath(entry.folderPath || "") === normalized)) {
-          await deleteEntity(folderLocatorFromFolderPath(normalized), { save: false });
+        for (const entry of nestedFoldersToDelete) {
+          const folderPath = normalizeFolderPath(entry.folderPath || "");
+          if (folderPath) {
+            await deleteEntity(folderLocatorFromFolderPath(folderPath), { save: false });
+          }
         }
         await saveModel();
 

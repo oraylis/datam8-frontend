@@ -45,7 +45,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const savesInFlight = new Set();
   let held = false;
   const trackSave = request => {
-    if (request.request().method() === 'POST' && new URL(request.url()).pathname === '/model/save') {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/model/save') {
       savesInFlight.add(request);
     }
   };

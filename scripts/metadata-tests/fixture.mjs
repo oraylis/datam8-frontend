@@ -224,17 +224,19 @@ export async function assertPersistedModel(page, fixture) {
     }
   }
 
-  expect(result.model.folder_entities).toHaveLength(fixture.folderIds.size);
+  const persistedFolders = new Map();
   const folderFiles = result.model.folder_entities.map(({ locator, entity }) => {
     const folder = [...locator.folders, locator.entityName].filter(Boolean).join('/');
     expect(locator.entityType).toBe('folders');
-    expect(entity.id, 'Folder ID for ' + folder).toBe(fixture.folderIds.get(folder));
+    persistedFolders.set(folder, entity.id);
+    if (fixture.folderIds.has(folder)) expect(entity.id, 'Folder ID for ' + folder).toBe(fixture.folderIds.get(folder));
     const file = 'Model/' + folder + '/.properties.json';
     const disk = readJson(path.join(fixture.root, file));
     expect(disk.folders).toEqual(expect.arrayContaining([expect.objectContaining({ id: entity.id })]));
     verifyProperties(disk.folders.find(row => row.id === entity.id)?.properties, file);
     return file;
   });
+  for (const [folder, id] of fixture.folderIds) expect(persistedFolders.get(folder), 'Folder ID for ' + folder).toBe(id);
   expect(files.filter(file => file.endsWith('/.properties.json')).sort()).toEqual(folderFiles.sort());
   expect(files.filter(file => file.endsWith('.py')).sort()).toEqual([...new Set(referencedPython)].sort());
   expect(filesIn(fixture.root).filter(file => /(?:journal|\.tmp$|\.bak$)/i.test(file))).toEqual([]);

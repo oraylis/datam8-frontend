@@ -97,7 +97,9 @@ test.beforeAll(async () => {
   for (const [id, name] of [[14, "SharedWriter"], [15, "SharedReader"], [16, "SharedDelete"]] as const) {
     writeJson(`Model/Core/${name}.json`, {
       ...readJson("Model/Core/Customer.json"), id, name, properties: [],
-      transformations: [{ stepNo: 1, name: "Normalize", kind: "function", function: { source: "../Shared/normalize.py" } }],
+      transformations: id === 16 ? [] : [
+        { stepNo: 1, name: "Normalize", kind: "function", function: { source: "../Shared/normalize.py" } },
+      ],
     });
   }
   mkdirSync(fixturePath("Model/Shared"), { recursive: true });
@@ -531,25 +533,34 @@ test("renaming a shared Function saves the move before writing the edited source
   await rows.first().getByTitle("Drag to reorder").dragTo(second, { targetPosition: { x: 10, y: height - 4 } });
   const reorderedCode = page.getByRole("textbox", { name: "Transformation 2 source code" });
   await expect(reorderedCode).toHaveValue("# saved after move\n");
-  await reorderedCode.fill("# edited after reorder\n");
-  await reorderedCode.press("Tab");
-  await expect.poll(() => readFileSync(movedFile, "utf8")).toBe("# edited after reorder\n");
-  expect(readFileSync(fixturePath("Model/Core/Step2.py"), "utf8")).toBe("");
-  expect(readJson("Model/Core/SharedWriter.json").transformations.map((step: { name: string }) => step.name))
-    .toEqual(["Step2", "Renamed"]);
-
   await page.getByRole("button", { name: "Toggle generator" }).click();
+  await reorderedCode.fill("# edited before Generate\n");
   const generated = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/model/generate" && response.request().method() === "POST",
   );
   await page.locator(".generator-panel").getByRole("button", { name: "Generate" }).click();
   expect((await generated).ok()).toBe(true);
+  expect(readFileSync(movedFile, "utf8")).toBe("# edited before Generate\n");
+  expect(readFileSync(fixturePath("Model/Core/Step2.py"), "utf8")).toBe("");
+  expect(readJson("Model/Core/SharedWriter.json").transformations.map((step: { name: string }) => step.name))
+    .toEqual(["Step2", "Renamed"]);
   expect(readFileSync(fixturePath("Output/generated/hello.txt"), "utf8").trim()).toBe("Hello world");
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
 
-test("deleting a shared Function removes only the selected reference", async ({ page }) => {
+test("deleting a shared Function removes only the selected reference", async ({ page, request }) => {
+  const source = "../Shared/retained.py";
+  const created = await request.post(`${baseUrl}/functions/16`, {
+    data: { stepNo: 1, name: "Retained", source, sourceCode: "# shared source\n" },
+  });
+  expect(created.ok()).toBe(true);
+  const reader = readJson("Model/Core/SharedReader.json");
+  const attached = await request.patch(`${baseUrl}/entities/modelEntities/Core/SharedReader`, {
+    data: { transformations: [...reader.transformations, { stepNo: 2, name: "Retained", kind: "function", function: { source } }] },
+  });
+  expect(attached.ok()).toBe(true);
+  expect((await request.post(`${baseUrl}/model/save`)).ok()).toBe(true);
   await openFixture(page);
   await page.getByRole("button", { name: "SharedDelete", exact: true }).click();
   await page.getByRole("button", { name: "Transformations", exact: true }).click();
@@ -563,15 +574,15 @@ test("deleting a shared Function removes only the selected reference", async ({ 
   expect((await deleted).ok()).toBe(true);
   await saved;
   expect(readJson("Model/Core/SharedDelete.json").transformations).toEqual([]);
-  expect(readJson("Model/Core/SharedReader.json").transformations[0].function.source).toBe("../Shared/normalize.py");
-  expect(readFileSync(fixturePath("Model/Shared/normalize.py"), "utf8")).toBe("# shared original\n");
+  expect(readJson("Model/Core/SharedReader.json").transformations[1].function.source).toBe(source);
+  expect(readFileSync(fixturePath("Model/Shared/retained.py"), "utf8")).toBe("# shared source\n");
 });
 
 test("an external Function edit reports a conflict and leaves the editor draft intact", async ({ page }) => {
   await openFixture(page);
   await page.getByRole("button", { name: "SharedReader", exact: true }).click();
   await page.getByRole("button", { name: "Transformations", exact: true }).click();
-  await page.getByTitle("Toggle code").click();
+  await page.locator(".entity-transformations-table .value-row").first().getByTitle("Toggle code").click();
   const code = page.getByRole("textbox", { name: "Transformation 1 source code" });
   await expect(code).toHaveValue("# shared original\n");
   const source = fixturePath("Model/Shared/normalize.py");

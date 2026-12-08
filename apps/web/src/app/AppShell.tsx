@@ -1170,8 +1170,13 @@ export function AppShell() {
         }
       }
 
-      const updatedModelByRelPath = new Map(modelResult.updatedEntities.map((entity) => [entity.relPath, entity]));
-      setModelEntities((prev) => prev.map((entity) => updatedModelByRelPath.get(entity.relPath) || entity));
+      setModelEntities((prev) => {
+        const currentResult = targetSet.has("entity")
+          ? applyPropertyRefactorToModelEntities(prev, payload)
+          : { updatedEntities: [] as ModelEntity[] };
+        const updatedModelByRelPath = new Map(currentResult.updatedEntities.map((entity) => [entity.relPath, entity]));
+        return prev.map((entity) => updatedModelByRelPath.get(entity.relPath) || entity);
+      });
 
       const updatedFolderByPath = new Map(
         folderResult.updatedEntities.map((entry) => [normalizeFolderPath(entry.folderPath || ""), entry]),
@@ -1549,8 +1554,11 @@ export function AppShell() {
             }
 
             if (modelResult.updatedEntities.length > 0) {
-              const updatedByRelPath = new Map(modelResult.updatedEntities.map((entry) => [entry.relPath, entry]));
-              setModelEntities((prev) => prev.map((entry) => updatedByRelPath.get(entry.relPath) || entry));
+              setModelEntities((prev) => {
+                const currentResult = applyBaseNameRenamesToModelEntities(prev, detected, renames);
+                const updatedByRelPath = new Map(currentResult.updatedEntities.map((entry) => [entry.relPath, entry]));
+                return prev.map((entry) => updatedByRelPath.get(entry.relPath) || entry);
+              });
             }
             if (baseResult.updatedEntities.length > 0) {
               const updatedByRelPath = new Map(baseResult.updatedEntities.map((entry) => [entry.relPath, entry]));

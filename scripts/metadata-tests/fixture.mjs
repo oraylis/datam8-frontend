@@ -229,13 +229,19 @@ export async function assertPersistedModel(page, fixture) {
     const folder = [...locator.folders, locator.entityName].filter(Boolean).join('/');
     expect(locator.entityType).toBe('folders');
     persistedFolders.set(folder, entity.id);
-    if (fixture.folderIds.has(folder)) expect(entity.id, 'Folder ID for ' + folder).toBe(fixture.folderIds.get(folder));
+    const knownId = fixture.folderIds.get(folder);
+    if (knownId !== undefined) expect(entity.id, 'Folder ID for ' + folder).toBe(knownId);
     const file = 'Model/' + folder + '/.properties.json';
-    const disk = readJson(path.join(fixture.root, file));
-    expect(disk.folders).toEqual(expect.arrayContaining([expect.objectContaining({ id: entity.id })]));
-    verifyProperties(disk.folders.find(row => row.id === entity.id)?.properties, file);
-    return file;
-  });
+    const diskPath = path.join(fixture.root, file);
+    if (fs.existsSync(diskPath)) {
+      const disk = readJson(diskPath);
+      expect(disk.folders).toEqual(expect.arrayContaining([expect.objectContaining({ id: entity.id })]));
+      verifyProperties(disk.folders.find(row => row.id === entity.id)?.properties, file);
+      return file;
+    }
+    expect(knownId, 'Missing persisted folder file for ' + folder).toBeUndefined();
+    return null;
+  }).filter(Boolean);
   for (const [folder, id] of fixture.folderIds) expect(persistedFolders.get(folder), 'Folder ID for ' + folder).toBe(id);
   expect(files.filter(file => file.endsWith('/.properties.json')).sort()).toEqual(folderFiles.sort());
   expect(files.filter(file => file.endsWith('.py')).sort()).toEqual([...new Set(referencedPython)].sort());

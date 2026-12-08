@@ -81,6 +81,7 @@ import { createEntity, entityContentWithId, deleteEntity, moveEntities, moveSing
 import { ErrorSurfaceHost, InfoSurfaceHost, useErrorSurface } from "../shared/ui/ErrorSurface";
 import { subscribeAppErrors } from "../shared/ui/appErrorBridge";
 import { refresh as refreshConnectorCatalog } from "../shared/connectors/connectorCatalog";
+import { compactErrorMessage } from "../shared/api/errorMessage";
 
 type BaseEntityUpdater = (content: BaseEntity["content"]) => BaseEntity["content"];
 type PendingBaseAction =
@@ -558,7 +559,10 @@ export function AppShell() {
             setBaseTabs((tabs) =>
               tabs.map((t) => (t.relPath === relPath ? { ...t, dirty: true } : t)),
             );
-            showSaveNotification("failed");
+            showAppError(
+              "Base autosave failed",
+              `${relPath}: ${compactErrorMessage(err instanceof Error ? err.message : err, "Save failed.")}`,
+            );
             return false;
           }
           if (patchedBasePayloadRef.current.get(relPath) === pending) {
@@ -573,7 +577,7 @@ export function AppShell() {
       try { return await saving; }
       finally { if (patchedBaseInFlightRef.current.get(relPath) === saving) patchedBaseInFlightRef.current.delete(relPath); }
     },
-    [clearPatchedBaseTimer, formatBaseTitle, setBaseTabs, setTabDirty, showSaveNotification],
+    [clearPatchedBaseTimer, formatBaseTitle, setBaseTabs, setTabDirty, showAppError, showSaveNotification],
   );
 
   const schedulePatchedBaseAutosave = useCallback(
@@ -2608,6 +2612,9 @@ export function AppShell() {
             <InfoSurfaceHost scope="app" />
           </div>
           <div className="error-surface-slot">
+            <ErrorSurfaceHost scope="autosave:base" />
+            <ErrorSurfaceHost scope="autosave:model" />
+            <ErrorSurfaceHost scope="autosave:folder" />
             <ErrorSurfaceHost scope="app" />
           </div>
         </section>

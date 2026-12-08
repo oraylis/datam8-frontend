@@ -120,18 +120,15 @@ This behavior applies to entity, base, and folder editors.
 
 ## Save error UX
 
-Editor failures currently trigger the sidebar's transient `Save failed` status and
-leave the tab dirty. Other operations use scoped `ErrorSurface` messages. The
-historically named `useSaveFailureToast` helper can report to that system, but it
-is not currently wired into the Entity/Base/Folder editor render paths.
+Entity, Base and Folder editor save errors appear in their scoped `ErrorSurface`
+with the validation or backend cause. Failed saves keep the draft dirty, and the
+sidebar does not show a second transient `Save failed` notification for the same
+editor error.
 
-Behavior:
-- Editor status: `Save failed`, currently cleared after about two seconds.
-- There is no editor `Retry now`, `Show details` or guaranteed explicit Retry button.
-- Restoring backend connectivity and switching editor context invokes persistence
-  again. Check disk state and reload before treating the draft as synchronized.
-- Scoped error surfaces for other operations may expose Retry when a callback is
-  registered; dismissing a message never persists a draft.
+There is no editor `Retry now` or `Show details` control. Editing the draft or
+switching editor context invokes persistence again. Check disk state and reload
+before treating a failed draft as synchronized. Dismissing an error never persists
+a draft.
 
 ## Base side effects: follow-up actions
 

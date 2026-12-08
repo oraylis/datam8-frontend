@@ -184,7 +184,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await fillAndBlur(stepName, 'MetadataRapidRenamed');
   }, async () => {
     await waitFor(() => fs.readFileSync(fixturePath(fixture, renamedFunction), 'utf8')).toBe(draftCode);
-    expect(fs.existsSync(fixturePath(fixture, functionFile))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, functionFile))).toBe(false);
   });
 
   await measureRequired(report, {

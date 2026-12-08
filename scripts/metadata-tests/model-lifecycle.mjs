@@ -112,7 +112,9 @@ async function attributes(page, model, report, entity, base) {
     expect(model.read(entity).attributes.map(attr => attr.ordinalNumber)).toEqual([1, 2]);
   });
   await measure(operation('delete'), async () => {
-    await (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Remove attribute', { exact: true }).click();
+    const remove = (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Remove attribute', { exact: true });
+    await remove.focus();
+    await remove.press('Enter');
   }, async () => {
     await waitFor(names).toEqual(['PrimaryKey']);
     await expect(rows).toHaveCount(1);
@@ -479,6 +481,7 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
     await checkInheritance();
   });
 
+  const movedEntityContent = readJson(fixturePath(fixture, entityFile(moved)));
   const renamed = 'LifecycleArchive';
   const renamedEntity = { ...moved, folder: 'Core/' + renamed + '/' + child };
   await modelNavigation(page);
@@ -487,11 +490,23 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
   await measureRequired(report, operation('rename', folder, [
     folderMetadata(folder), folderMetadata(renamed), childFile(folder), childFile(renamed), entityFile(moved), entityFile(renamedEntity),
   ]), () => fillAndBlur(field(page, 'Folder Name'), renamed), async () => {
-    await waitFor(() => read(renamed)).toMatchObject({ name: renamed, id });
+    await waitFor(() => read(renamed)).toMatchObject({
+      name: renamed, id, path: 'Core/' + renamed, description: 'Lifecycle folder',
+      dataProduct: 'LifecycleProduct', dataModule: 'LifecycleProductModule',
+      properties: [{ property: base.property, value: base.propertyValue }],
+    });
     await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(folder)))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, entityFile(moved)))).toBe(false);
+    const nestedMetadata = fixturePath(fixture, childFile(renamed));
+    await waitFor(() => fs.existsSync(nestedMetadata)).toBe(true);
+    await waitFor(() => readJson(nestedMetadata).folders[0]).toMatchObject({
+      id: childId, name: child, path: 'Core/' + renamed + '/' + child,
+    });
+    const movedEntityFile = fixturePath(fixture, entityFile(renamedEntity));
+    await waitFor(() => fs.existsSync(movedEntityFile)).toBe(true);
+    await waitFor(() => readJson(movedEntityFile)).toEqual(movedEntityContent);
     await waitFor(() => model.read(renamedEntity).id).toBe(moved.id);
-    await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(renamed)))).toBe(true);
-    expect(readJson(fixturePath(fixture, childFile(renamed))).folders[0].id).toBe(childId);
     await selectModel(page, moved.name);
     await checkInheritance();
   });

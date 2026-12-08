@@ -413,11 +413,13 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
       if (label === 'Property Values') {
         const folderPath = fixturePath(fixture, propertyReferenceFiles[0]);
         const entityPath = fixturePath(fixture, propertyReferenceFiles[1]);
-        const folderProperties = fs.existsSync(folderPath) ? readJson(folderPath).folders[0]?.properties ?? [] : [];
-        const entityProperties = fs.existsSync(entityPath) ? readJson(entityPath).properties ?? [] : [];
-        for (const reference of [...folderProperties, ...entityProperties]) {
-          expect(reference).not.toMatchObject({ property: 'LifecycleProperties', value: name });
-        }
+        expect(fs.existsSync(folderPath), 'Renamed folder metadata must still exist').toBe(true);
+        expect(fs.existsSync(entityPath), 'Renamed model entity must still exist').toBe(true);
+        const folderProperties = readJson(folderPath).folders[0].properties ?? [];
+        const entityProperties = readJson(entityPath).properties ?? [];
+        expect([...folderProperties, ...entityProperties].filter(reference =>
+          reference.property === 'LifecycleProperties' && reference.value === name,
+        )).toEqual([]);
       }
       await expect(row(page, display)).toHaveCount(0);
     });

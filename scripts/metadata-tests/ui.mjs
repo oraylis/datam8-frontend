@@ -57,6 +57,11 @@ export async function modelNavigation(page, filter = '') {
 }
 
 export async function dismissBlockingDialogs(page) {
+  const openPopups = page.locator('[role="menu"], [role="listbox"]');
+  for (let index = await openPopups.count() - 1; index >= 0; index--) {
+    const popup = openPopups.nth(index);
+    if (await popup.isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  }
   const dialogs = page.locator('[role="dialog"], [role="alertdialog"]');
   for (let index = await dialogs.count() - 1; index >= 0; index--) {
     const dialog = dialogs.nth(index);

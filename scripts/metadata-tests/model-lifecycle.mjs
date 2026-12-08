@@ -98,7 +98,7 @@ async function attributes(page, model, report, entity, base) {
     await button(page, 'Bulk Edit').click();
     const dialog = page.getByRole('dialog', { name: 'Bulk Edit Attributes' });
     await choose(page, dialog.getByRole('combobox').nth(0), 'Nullable');
-    await choose(page, dialog.getByRole('combobox').nth(1), 'false');
+    await choose(page, dialog.getByRole('combobox').nth(1), 'False');
     await button(dialog, 'Apply Changes').click();
   }, async () => {
     await waitFor(() => model.read(entity).attributes.map(attribute => attribute.dataType.nullable)).toEqual([false, false]);
@@ -490,6 +490,7 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
     await waitFor(() => read(renamed)).toMatchObject({ name: renamed, id });
     await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
     await waitFor(() => model.read(renamedEntity).id).toBe(moved.id);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(renamed)))).toBe(true);
     expect(readJson(fixturePath(fixture, childFile(renamed))).folders[0].id).toBe(childId);
     await selectModel(page, moved.name);
     await checkInheritance();

@@ -47,6 +47,19 @@ test('timings distinguish input, delay, model save and Function persistence', ()
   assert.equal(operationTiming({ ...row, status: 'failed' }).persistenceMs, null);
 });
 
+test('successful writes retain a persistence sample when the UI event was not observed', () => {
+  const metrics = operationTiming({
+    started: 100, uiEnded: 160, mutationAt: null, status: 'passed', persistenceConfirmedAt: null,
+    requests: [
+      { method: 'PATCH', path: '/entities/modelEntities/Core/Customer', started: 145, ended: 151, durationMs: 6 },
+      { method: 'POST', path: '/model/save', started: 152, ended: 175, durationMs: 23 },
+    ],
+  });
+  assert.equal(metrics.persistenceMs, 30);
+  assert.equal(metrics.persistenceStartSource, 'first-write');
+  assert.equal(metrics.autosaveDelayMs, null);
+});
+
 test('diagnostic failures leave the original failure available', () => {
   const diagnostics = [];
   const failure = new Error('conflicting data');

@@ -37,12 +37,14 @@ export function operationTiming(row) {
   const firstWrite = writes.find(request => request.started >= lastChange);
   const finalPersist = requests.filter(isPersistenceRequest).at(-1);
   const ended = persistenceConfirmedAt ?? finalPersist?.ended ?? persistenceObservedAt;
+  const persistenceStart = mutationAt ?? firstWrite?.started;
   return {
     ...fields,
     interactionMs: round((uiEnded ?? lastChange) - started),
     autosaveDelayMs: mutationAt !== null && firstWrite ? round(firstWrite.started - lastChange) : null,
-    persistenceMs: row.status === 'passed' && mutationAt !== null && ended >= lastChange
-      ? round(ended - lastChange) : null,
+    persistenceMs: row.status === 'passed' && persistenceStart !== undefined && ended >= persistenceStart
+      ? round(ended - persistenceStart) : null,
+    persistenceStartSource: mutationAt !== null ? 'ui-event' : firstWrite ? 'first-write' : null,
     saveDurationMs: saves.length ? round(saves.reduce((total, entry) => total + (entry.durationMs ?? 0), 0)) : null,
     apiRequestCount: api.length,
     writeRequestCount: writes.length,

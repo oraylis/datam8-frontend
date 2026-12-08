@@ -392,8 +392,8 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
     await openBase(page, label);
     const file = fileFor(label);
     const propertyReferenceFiles = label === 'Property Values' ? [
-      'Model/Core/LifecycleFolder/.properties.json',
-      'Model/Core/LifecycleFolder/Nested/LifecycleRenamed_copy_renamed.json',
+      'Model/Core/LifecycleArchive/.properties.json',
+      'Model/Core/LifecycleArchive/Nested/LifecycleRenamed_copy_renamed.json',
     ] : [];
     const key = label.replaceAll(' ', '').replace(/^./, char => char.toLowerCase());
     const item = () => readJson(fixturePath(fixture, file))[key]?.find(entry => entry.name === name);

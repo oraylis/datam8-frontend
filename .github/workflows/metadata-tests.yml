@@ -91,7 +91,7 @@ jobs:
         if: always()
         continue-on-error: true
         working-directory: submodules/datam8-generator
-        run: uv run --frozen --all-extras pytest tests/test_016_base_rename.py tests/test_016_function_files.py tests/test_082_workspace.py --junitxml=../../artifacts/generator-persistence.xml
+        run: uv run --frozen --all-extras pytest tests/test_016_base_rename.py tests/test_016_function_files.py tests/test_016_folder_rename.py tests/test_082_workspace.py --junitxml=../../artifacts/generator-persistence.xml
 
       - name: Run metadata helpers and frontend tests
         id: frontend

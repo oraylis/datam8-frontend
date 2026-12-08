@@ -201,7 +201,7 @@ type EntityStateParams = {
   dataSourceDetails: Record<string, any>;
   dataSourcesRelPath: string | null;
   onDirtyEntity: (relPath: string, dirty: boolean) => void;
-  onSave: (updated: ModelEntity) => Promise<void>;
+  onSave: (updated: ModelEntity) => Promise<ModelEntity>;
   onJumpToEntity: (relPath: string) => void;
   onJumpToDataSource: (name: string) => void;
   dataSourceOptions: string[];
@@ -244,7 +244,7 @@ export const useEntityState = ({
 }: EntityStateParams) => {
   const originalRef = useRef<any | null>(null);
   const originalRelRef = useRef<string | null>(null);
-  const pendingSelfSaveAckRelPathRef = useRef<string | null>(null);
+  const pendingSelfSaveAckRef = useRef<ModelEntity | null>(null);
   const baselineReadyRef = useRef<boolean>(false);
   const skipNextDirtyRef = useRef<boolean>(false);
   const hydratingRef = useRef<boolean>(false);
@@ -546,8 +546,22 @@ export const useEntityState = ({
     if (!selectedEntity) return;
     hydratingRef.current = true;
     const previousRelPath = originalRelRef.current;
+    const pendingSave = pendingSelfSaveAckRef.current;
+    if (pendingSave?.relPath === previousRelPath && (
+      selectedEntity.relPath === previousRelPath ||
+      (pendingSave.content?.id != null && selectedEntity.content?.id === pendingSave.content.id &&
+        selectedEntity.name === pendingSave.name.trim())
+    )) {
+      pendingSelfSaveAckRef.current = null;
+      if (selectedEntity.relPath !== previousRelPath) {
+        originalRelRef.current = selectedEntity.relPath;
+        setEntityDraft(previousRelPath, null);
+      }
+      hydratingRef.current = false;
+      return;
+    }
     if (previousRelPath && previousRelPath !== selectedEntity.relPath && baselineReadyRef.current) {
-      pendingSelfSaveAckRelPathRef.current = null;
+      pendingSelfSaveAckRef.current = null;
       const previousDraft: EntityEditorDraft = {
         mode,
         entitySection,
@@ -624,11 +638,6 @@ export const useEntityState = ({
       transformations: normalizedTransformations,
       properties: localProperties,
     });
-    if (previousRelPath === selectedEntity.relPath && pendingSelfSaveAckRelPathRef.current === selectedEntity.relPath) {
-      pendingSelfSaveAckRelPathRef.current = null;
-      hydratingRef.current = false;
-      return;
-    }
     if (previousRelPath === selectedEntity.relPath && baselineReadyRef.current && deepEqual(canonical, originalRef.current)) {
       hydratingRef.current = false;
       return;
@@ -855,6 +864,7 @@ export const useEntityState = ({
 
   const onSubmit = useCallback(async (): Promise<boolean> => {
     if (!selectedEntity) return false;
+    let savedRelPath = selectedEntity.relPath;
     setSaveStatus("saving");
     setSaveError(null);
     try {
@@ -892,17 +902,26 @@ export const useEntityState = ({
         stagedFunctionSources.current.set(t.__uiTransformId, toSource);
       }
 
-      pendingSelfSaveAckRelPathRef.current = selectedEntity.relPath;
-      await onSave({ ...selectedEntity, content: newContent, name: newContent?.name || selectedEntity.name });
-      originalRef.current = cloneDeep(newContent);
-      const committed = new Map(transformations.map((t, idx) => [t.__uiTransformId, newContent.transformations?.[idx]]));
+      const updated = { ...selectedEntity, content: newContent, name: newContent?.name || selectedEntity.name };
+      pendingSelfSaveAckRef.current = updated;
+      const persisted = await onSave(updated);
+      savedRelPath = persisted.relPath;
+      originalRef.current = cloneDeep(persisted.content);
+      const renamed = savedRelPath !== selectedEntity.relPath;
+      const committed = new Map(transformations.map((t, idx) => [t.__uiTransformId, {
+        before: t, saved: persisted.content.transformations?.[idx],
+      }]));
       for (const id of committed.keys()) stagedFunctionSources.current.delete(id);
       setTransformations((current) => current.map((t) => {
-        const saved = committed.get(t.__uiTransformId);
+        const entry = committed.get(t.__uiTransformId);
+        const saved = entry?.saved;
+        const savedFunction = saved?.function as { source?: string } | undefined;
         return saved ? {
           ...t,
+          ...(renamed && savedFunction && deepEqual(t.function, entry?.before.function)
+            ? { function: savedFunction } : {}),
           __uiBackendStepNo: saved.stepNo,
-          __uiPrevFunctionSource: saved.function?.source,
+          __uiPrevFunctionSource: savedFunction?.source,
         } : t;
       }));
 
@@ -926,19 +945,19 @@ export const useEntityState = ({
       if (saveRevision === changeRevisionRef.current) {
         skipNextDirtyRef.current = true;
         entityDirtyRef.current = false;
-        onDirtyEntity(selectedEntity.relPath, false);
+        onDirtyEntity(savedRelPath, false);
       }
       setSaveStatus("success");
       setTimeout(() => setSaveStatus("idle"), 1500);
-      console.log(`[DataM8] Entity saved: ${selectedEntity.relPath}`);
+      console.log(`[DataM8] Entity saved: ${savedRelPath}`);
       onSaveNotification?.("saved");
       return true;
     } catch (err) {
-      pendingSelfSaveAckRelPathRef.current = null;
+      pendingSelfSaveAckRef.current = null;
       console.error("[DataM8] Entity save failed:", err);
       setSaveStatus("error");
       setSaveError((err as Error).message);
-      onDirtyEntity(selectedEntity.relPath, true);
+      onDirtyEntity(savedRelPath, true);
       onSaveNotification?.("failed");
       return false;
     }

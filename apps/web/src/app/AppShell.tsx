@@ -936,7 +936,7 @@ export function AppShell() {
               ? {
                 ...t,
                 relPath: toRelPath,
-                dirty: false,
+                dirty: renameRequested,
                 title: persisted.name,
               }
               : t,
@@ -955,7 +955,8 @@ export function AppShell() {
         if (activeWorkTab === `entity:${fromRelPath}`) {
           setActiveWorkTab(`entity:${toRelPath}`);
         }
-        setTabDirty(toRelPath, "entity", false);
+        if (!renameRequested) setTabDirty(toRelPath, "entity", false);
+        return persisted;
       } catch (err) {
         setTabDirty(fromRelPath, "entity", true);
         throw err;

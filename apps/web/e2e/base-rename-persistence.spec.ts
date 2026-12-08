@@ -74,7 +74,7 @@ test.beforeAll(async () => {
   });
   writeJson("Model/Core/Before/Customer.json", { ...readJson("Model/Core/Customer.json"), id: 2 });
   writeJson("Model/Core/Before/Details/Customer.json", { ...readJson("Model/Core/Customer.json"), id: 3 });
-  for (const [id, name, source] of [[10, "FunctionEntity", "clean.py"], [11, "LegacyEntity", "legacy.py"]] as const) {
+  for (const [id, name, source] of [[10, "FunctionEntity", "clean.py"], [11, "LegacyEntity", "legacy.py"], [17, "RenameDraftEntity", "rename-draft.py"]] as const) {
     writeJson(`Model/Core/${name}.json`, {
       ...readJson("Model/Core/Customer.json"), id, name,
       properties: [],
@@ -375,6 +375,63 @@ test("renaming a folder moves its own metadata and descendants with a real backe
   expect(await (await request.get(`${baseUrl}/model/unsaved`)).json()).toMatchObject({ count: 0 });
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+test("entity rename keeps the Python draft dirty after a Function conflict and can retry", async ({ page }) => {
+  await openFixture(page);
+  const renamed = "RenamedDraftEntity";
+  const draft = "# unsaved Python draft\n";
+  const source = fixturePath("Model/Core/rename-draft.py");
+  const original = readFileSync(source, "utf8");
+  let rejectUpdate = true;
+  await page.route("**/functions/17/1", async (route) => {
+    if (rejectUpdate && route.request().method() === "POST") {
+      await route.fulfill({ status: 409, json: { message: "Function write conflict" } });
+    } else {
+      await route.fallback();
+    }
+  });
+  const isFunctionUpdate = (response: import("@playwright/test").Response) =>
+    new URL(response.url()).pathname === "/functions/17/1" && response.request().method() === "POST";
+
+  await page.getByRole("button", { name: "RenameDraftEntity", exact: true }).click();
+  await page.getByRole("button", { name: "Transformations", exact: true }).click();
+  await page.getByTitle("Toggle code").click();
+  const code = page.getByRole("textbox", { name: "Transformation 1 source code" });
+  await expect(code).toHaveValue(original);
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  const name = page.getByPlaceholder("Entity name", { exact: true });
+  // Enter the name while the section change is pending so the edits share one autosave.
+  await name.evaluate((element, value) => {
+    const sections = element.closest(".panel__body")!.querySelectorAll<HTMLButtonElement>(".section-nav button");
+    [...sections].find((button) => button.textContent === "Transformations")!.click();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }, renamed);
+  await expect(code).toHaveValue(original);
+  const conflict = page.waitForResponse(isFunctionUpdate);
+  await code.fill(draft);
+  await code.press("Tab");
+  const rejected = await conflict;
+  expect(rejected.status()).toBe(409);
+  expect(rejected.request().postDataJSON()).toEqual({ sourceCode: draft });
+
+  expect(readJson(`Model/Core/${renamed}.json`).name).toBe(renamed);
+  expect(existsSync(fixturePath("Model/Core/RenameDraftEntity.json"))).toBe(false);
+  expect(readFileSync(source, "utf8")).toBe(original);
+  await expect(page.locator(".panel__title-text--entity")).toHaveText(renamed);
+  const tab = page.locator(".worktab--active").filter({ hasText: renamed });
+  await expect(tab.locator(".worktab__dot")).toBeVisible();
+  await expect(code).toHaveValue(draft);
+  await expect(page.getByRole("alert")).toContainText("Function write conflict");
+
+  rejectUpdate = false;
+  const retried = page.waitForResponse(isFunctionUpdate);
+  await code.focus();
+  await code.press("Tab");
+  expect((await retried).ok()).toBe(true);
+  await expect.poll(() => readFileSync(source, "utf8")).toBe(draft);
+  await expect(tab.locator(".worktab__dot")).toHaveCount(0);
 });
 
 test("entity rename retains functions and entity deletion removes them with a real backend", async ({ page, request }) => {

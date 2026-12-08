@@ -581,7 +581,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
                     onClick={() => {
                       if (sec === entitySection) return;
                       void (async () => {
-                        const canSwitch = await persistNow("tab-switch");
+                        const canSwitch = await saveNow();
                         if (!canSwitch) return;
                         setEntitySection(sec);
                       })();

@@ -245,6 +245,7 @@ export const useEntityState = ({
   const originalRef = useRef<any | null>(null);
   const originalRelRef = useRef<string | null>(null);
   const pendingSelfSaveAckRef = useRef<ModelEntity | null>(null);
+  const ownRenameRelPathRef = useRef<string | null>(null);
   const baselineReadyRef = useRef<boolean>(false);
   const skipNextDirtyRef = useRef<boolean>(false);
   const hydratingRef = useRef<boolean>(false);
@@ -415,6 +416,9 @@ export const useEntityState = ({
   }, []);
 
   useEffect(() => {
+    const ownRename = ownRenameRelPathRef.current === selectedEntity?.relPath;
+    ownRenameRelPathRef.current = null;
+    if (ownRename) return;
     entityDirtyRef.current = false;
     persistQueuedRef.current = false;
     pendingPersistReasonRef.current = null;
@@ -554,6 +558,7 @@ export const useEntityState = ({
     )) {
       pendingSelfSaveAckRef.current = null;
       if (selectedEntity.relPath !== previousRelPath) {
+        ownRenameRelPathRef.current = selectedEntity.relPath;
         originalRelRef.current = selectedEntity.relPath;
         setEntityDraft(previousRelPath, null);
       }

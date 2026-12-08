@@ -426,10 +426,10 @@ test("entity rename keeps the Python draft dirty after a Function conflict and c
   await expect(page.getByRole("alert")).toContainText("Function write conflict");
 
   rejectUpdate = false;
-  const retried = page.waitForResponse(isFunctionUpdate);
-  await code.focus();
-  await code.press("Tab");
+  const retried = page.waitForResponse(isFunctionUpdate, { timeout: 10_000 });
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   expect((await retried).ok()).toBe(true);
+  await expect(name).toHaveValue(renamed);
   await expect.poll(() => readFileSync(source, "utf8")).toBe(draft);
   await expect(tab.locator(".worktab__dot")).toHaveCount(0);
 });

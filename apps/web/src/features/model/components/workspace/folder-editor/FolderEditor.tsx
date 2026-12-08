@@ -376,8 +376,11 @@ export function FolderEditor({
       pendingPersistReasonRef.current = reason;
       pendingPersistRevisionRef.current = changeRevisionRef.current;
       setPersistRequestTick((value) => value + 1);
+      // Folder properties are edited in the header, outside the body blur handler.
+      // Flush after React commits the new state so the save sees the updated values.
+      requestAnimationFrame(() => { void saveNow(); });
     },
-    [],
+    [saveNow],
   );
 
   useEffect(() => {

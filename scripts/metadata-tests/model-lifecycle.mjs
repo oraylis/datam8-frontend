@@ -541,6 +541,7 @@ export async function deleteLifecycleFolder(page, fixture, report) {
     await waitFor(() => fs.existsSync(fixturePath(fixture, movedEntityFile))).toBe(false);
     await expect(button(page.locator('.tree--model'), path.posix.basename(folder))).toHaveCount(0);
   });
+  fixture.entities.delete(entity.name);
   fixture.lifecycleArchiveFolder = undefined;
   fixture.lifecycleArchiveEntity = undefined;
 }

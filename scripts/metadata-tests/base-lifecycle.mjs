@@ -330,8 +330,11 @@ export async function baseLifecycle(page, fixture, report) {
     }, () => fillAndBlur(field(editor, 'Name *'), newName), async () => {
       await waitFor(() => readJson(fixturePath(fixture, referenceFile)).properties)
         .toMatchObject([{ property: newName, value: 'Silver' }]);
-      expect(readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues.map(value => value.property))
-        .toEqual([newName, newName]);
+      const values = readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues;
+      expect(values.filter(value => value.property === newName).map(value => value.name)).toEqual(['Silver', 'Gold']);
+      expect(values.filter(value => value.property === 'LifecycleProperties').map(value => value.name))
+        .toEqual(['LifecyclePropertyValues']);
+      expect(values.some(value => value.property === oldName)).toBe(false);
     });
   }
 

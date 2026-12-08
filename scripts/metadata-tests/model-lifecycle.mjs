@@ -97,7 +97,7 @@ async function attributes(page, model, report, entity, base) {
     await (await findAttributeRow(rows, 'PrimaryKey')).getByTitle('Select attribute').click();
     await button(page, 'Bulk Edit').click();
     const dialog = page.getByRole('dialog', { name: 'Bulk Edit Attributes' });
-    await choose(page, dialog.getByRole('combobox').nth(0), 'nullable');
+    await choose(page, dialog.getByRole('combobox').nth(0), 'Nullable');
     await choose(page, dialog.getByRole('combobox').nth(1), 'false');
     await button(dialog, 'Apply Changes').click();
   }, async () => {

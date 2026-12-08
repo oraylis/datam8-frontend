@@ -71,9 +71,10 @@ async function attributes(page, model, report, entity, base) {
     await field(dialog, 'Description').fill('Customer business identifier');
     await choose(page, dialog.getByRole('combobox').nth(1), 'python');
     await field(dialog, 'Expression').fill('normalize_customer_code(CustomerCode)');
-    await field(dialog, 'Length').fill('64');
-    await field(dialog, 'Precision').fill('12');
-    await field(dialog, 'Scale').fill('3');
+    const numericField = label => dialog.getByText(label, { exact: true }).locator('..').getByRole('spinbutton');
+    await numericField('Length').fill('64');
+    await numericField('Precision').fill('12');
+    await numericField('Scale').fill('3');
     await button(dialog, 'Save').click();
   }, async () => {
     await waitFor(() => model.read(entity).attributes.find(attribute => attribute.name === 'CustomerCode')).toMatchObject({

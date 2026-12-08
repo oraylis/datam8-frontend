@@ -92,8 +92,8 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
   await measureRequired(report, {
     operation: 'assign-and-remove-property', entityType: 'Zones', entity: 'Core', files: [baseFile],
   }, async () => {
-    await assignProperty(page, 'Tier', 'Silver', 'Add property', editor);
-    await waitFor(() => readZone().properties).toMatchObject([{ property: 'Tier', value: 'Silver' }]);
+    await assignProperty(page, 'Tier', 'Standard', 'Add property', editor);
+    await waitFor(() => readZone().properties).toMatchObject([{ property: 'Tier', value: 'Standard' }]);
     await editor.getByLabel('Remove Tier', { exact: true }).click();
   }, () => waitFor(() => readZone().properties?.length ?? 0).toBe(0));
   await measureRequired(report, {
@@ -404,7 +404,7 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
       if (label === 'Properties') {
         const values = readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues;
         expect(values.filter(value => value.property === name)).toEqual([]);
-        expect(values.map(value => [value.property, value.name])).toEqual([['Tier', 'Silver'], ['Tier', 'Gold']]);
+        expect(values.map(value => [value.property, value.name])).toEqual([['Tier', 'Standard'], ['Tier', 'Gold']]);
       }
       await expect(row(page, display)).toHaveCount(0);
     });

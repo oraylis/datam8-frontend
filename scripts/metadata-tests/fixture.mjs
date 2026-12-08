@@ -248,7 +248,7 @@ export async function assertPersistedModel(page, fixture) {
     assert.equal(columns.size, disk.attributes.length, file + ': duplicate attribute names');
     for (const attribute of disk.attributes) {
       verifyProperties(attribute.properties, file + '/' + attribute.name);
-      expect(attributeTypes.has(attribute.attributeType), file + ': unknown attribute type').toBe(true);
+      expect(attributeTypes.has(attribute.attributeType), file + ': unknown attribute type ' + attribute.attributeType).toBe(true);
       expect(dataTypes.has(attribute.dataType?.type), file + ': unknown data type').toBe(true);
     }
     for (const item of [...(disk.sources ?? []), ...(disk.relationships ?? [])]) {

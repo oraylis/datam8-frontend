@@ -7,6 +7,9 @@ import {
   attributeRows, dismissBlockingDialogs, findAttributeRow, measureRequired, modelNavigation, selectFolder, selectModel, waitFor,
 } from './ui.mjs';
 
+const folderMetadata = name => 'Model/Core/' + name + '/.properties.json';
+const childFolderMetadata = name => 'Model/Core/' + name + '/Nested/.properties.json';
+
 async function attributes(page, model, report, entity, base) {
   const operation = name => ({ ...model.descriptor(name, entity), entityType: 'Attribute' });
   const measure = async (...args) => {
@@ -402,13 +405,27 @@ async function importLocalCsv(page, fixture, report) {
     if (await wizard.isVisible().catch(() => false)) await button(wizard, 'Cancel').click();
     return undefined;
   }
+  await measureRequired(report, {
+    operation: 'assign-current-attribute-type', entityType: 'Model entity import', entity: entity.name,
+    files: [file],
+  }, async () => {
+    await selectModel(page, entity.name);
+    await button(page, 'Attributes').click();
+    const rows = attributeRows(page);
+    const count = await rows.count();
+    for (let index = 0; index < count; index++) {
+      await choose(page, rows.nth(index).getByRole('combobox').nth(1), 'Lifecycle Attribute Types');
+    }
+  }, async () => {
+    await waitFor(() => readJson(fixturePath(fixture, file)).attributes.map(attribute => attribute.attributeType))
+      .toEqual(readJson(fixturePath(fixture, file)).attributes.map(() => fixture.lifecycleBase.attributeType));
+  });
   return entity;
 }
 
 async function folderLifecycle(page, fixture, model, report, entity, base) {
   const folder = 'LifecycleFolder';
   const folderPath = 'Core/' + folder;
-  const folderMetadata = name => 'Model/Core/' + name + '/.properties.json';
   const absolute = name => fixturePath(fixture, folderMetadata(name));
   const read = name => readJson(absolute(name)).folders[0];
   const operation = (operation, name = folder, files = [folderMetadata(name)]) => ({
@@ -522,7 +539,7 @@ export async function deleteLifecycleFolder(page, fixture, report) {
   if (!entity) throw new Error('Lifecycle archive entity was not moved; recursive delete cannot run.');
   const core = page.locator('.tree--model').getByRole('button', { name: 'Core', exact: true });
   const folderMetadataFile = folderMetadata(folder);
-  const childMetadataFile = childFile(folder);
+  const childMetadataFile = childFolderMetadata(folder);
   const movedEntityFile = entityFile(entity);
   await modelNavigation(page);
   if (await core.locator('.chevron--open').count() === 0) await core.locator('.chevron').click();

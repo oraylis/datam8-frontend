@@ -292,12 +292,14 @@ async function moveSelectedEntities(page, fixture, report, entities, targetFolde
     entity: entities.map(entity => entity.name).join(', '), files,
     details: { targetFolder, count: entities.length },
   }, async () => {
-    await modelNavigation(page);
-    await button(page.locator('.tree--model'), entities[0].name).click();
+    await modelNavigation(page, entities[0].name);
+    const tree = page.locator('.tree--model');
+    await button(tree, entities[0].name).click();
     for (const entity of entities.slice(1)) {
+      await page.getByRole('textbox', { name: 'Filter model entities' }).fill(entity.name);
       await button(page.locator('.tree--model'), entity.name).click({ modifiers: ['Control'] });
     }
-    await button(page.locator('.tree--model'), entities.at(-1).name).click({ button: 'right' });
+    await button(tree, entities.at(-1).name).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Move to...', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Move entities', exact: true });
     await dialog.getByPlaceholder('No folder selected').fill(targetFolder);
@@ -321,12 +323,14 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
     entity: entities.map(entity => entity.name).join(', '), files,
     details: { count: entities.length },
   }, async () => {
-    await modelNavigation(page);
-    await button(page.locator('.tree--model'), entities[0].name).click();
+    await modelNavigation(page, entities[0].name);
+    const tree = page.locator('.tree--model');
+    await button(tree, entities[0].name).click();
     for (const entity of entities.slice(1)) {
-      await button(page.locator('.tree--model'), entity.name).click({ modifiers: ['Control'] });
+      await page.getByRole('textbox', { name: 'Filter model entities' }).fill(entity.name);
+      await button(tree, entity.name).click({ modifiers: ['Control'] });
     }
-    await button(page.locator('.tree--model'), entities.at(-1).name).click({ button: 'right' });
+    await button(tree, entities.at(-1).name).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: new RegExp('Delete ' + entities.length + ' entities') });
     await button(dialog, 'Delete').click();

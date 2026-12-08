@@ -1,12 +1,22 @@
 name: Desktop metadata tests
 
 on:
+  pull_request:
+    branches: [feature/solution-settings-ui, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/metadata-tests.yml'
+      - 'apps/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'submodules/datam8-generator'
+      - 'package*.json'
   workflow_dispatch:
     inputs:
       mode:
         description: Test scenario
         type: choice
-        options: [lifecycle, stress]
+        options: [lifecycle, stress, recovery, gate]
         default: lifecycle
       profile:
         description: Starting model size
@@ -36,18 +46,67 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-metadata-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  plan:
+    # Drafts can be updated while execution is awaiting approval.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'schedule' && vars.DATAM8_METADATA_NIGHTLY == 'true')
+    runs-on: ubuntu-24.04
+    outputs:
+      scenarios: ${{ steps.scenarios.outputs.scenarios }}
+    steps:
+      - id: scenarios
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
+          PROFILE: ${{ inputs.profile }}
+          SEED: ${{ inputs.seed }}
+          OPERATIONS: ${{ inputs.operations }}
+          EDITING: ${{ inputs.editing }}
+        run: |
+          function New-Scenario($name, $mode, $profile, $operations = '', $editing = 'mixed') {
+            @{ name = $name; mode = $mode; profile = $profile; operations = $operations; editing = $editing }
+          }
+          if ($env:EVENT -eq 'pull_request' -or $env:MODE -eq 'gate') {
+            $scenarios = @(
+              (New-Scenario 'Small Lifecycle' 'lifecycle' 'small')
+              (New-Scenario 'Medium Lifecycle' 'lifecycle' 'medium')
+              (New-Scenario 'Small Sequential Stress' 'stress' 'small' '100' 'sequential')
+              (New-Scenario 'Medium Mixed Stress' 'stress' 'medium' '500' 'mixed')
+              (New-Scenario 'Small Rapid Editing' 'stress' 'small' '100' 'rapid')
+              (New-Scenario 'Small Conflict and Recovery' 'recovery' 'small')
+              (New-Scenario 'Desktop Workspace Regression' 'workspaces' 'small')
+              (New-Scenario 'Generator Persistence Regression' 'generator' 'small')
+              (New-Scenario 'Frontend and Metadata Unit Tests' 'unit' 'small')
+            )
+          } elseif ($env:EVENT -eq 'schedule') {
+            $scenarios = @((New-Scenario 'Nightly Medium Mixed Stress' 'stress' 'medium' '500' 'mixed'))
+          } else {
+            if ($env:OPERATIONS -and $env:MODE -ne 'stress') { throw 'Operations applies to stress mode.' }
+            $scenarios = @((New-Scenario "Manual $env:MODE $env:PROFILE" $env:MODE $env:PROFILE $env:OPERATIONS $env:EDITING))
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('scenarios=' + (ConvertTo-Json -InputObject $scenarios -Compress))
+
   metadata:
-    # Enable the nightly Medium run after the Windows suite is stable.
-    if: github.event_name == 'workflow_dispatch' || vars.DATAM8_METADATA_NIGHTLY == 'true'
+    name: ${{ matrix.scenario.name }}
+    needs: plan
     runs-on: windows-2025
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
     env:
-      METADATA_MODE: ${{ github.event_name == 'schedule' && 'stress' || inputs.mode }}
-      METADATA_PROFILE: ${{ github.event_name == 'schedule' && 'medium' || inputs.profile }}
+      DATAM8_METADATA_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      METADATA_MODE: ${{ matrix.scenario.mode }}
+      METADATA_PROFILE: ${{ matrix.scenario.profile }}
       METADATA_SEED: ${{ inputs.seed || '63829' }}
-      METADATA_OPERATIONS: ${{ inputs.operations }}
-      METADATA_EDITING: ${{ inputs.editing || 'mixed' }}
+      METADATA_OPERATIONS: ${{ matrix.scenario.operations }}
+      METADATA_EDITING: ${{ matrix.scenario.editing }}
       METADATA_KEEP_FAILED_SOLUTION: ${{ inputs['keep-failed-solution'] }}
     steps:
       - name: Checkout pinned repository and submodules
@@ -56,32 +115,76 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: matrix.scenario.mode != 'generator'
         with:
           node-version: 24
           cache: npm
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.scenario.mode != 'unit'
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        if: matrix.scenario.mode != 'unit'
         with:
           version: '0.11.0'
           enable-cache: true
           cache-dependency-glob: submodules/datam8-generator/uv.lock
       - run: npm ci
+        if: matrix.scenario.mode != 'generator'
       - name: Prepare the pinned Generator
+        if: matrix.scenario.mode != 'unit'
         working-directory: submodules/datam8-generator
         run: uv sync --frozen --all-extras
+      - name: Record tested revisions
+        shell: pwsh
+        run: |
+          $frontend = git rev-parse HEAD
+          $generator = git -C submodules/datam8-generator rev-parse HEAD
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Frontend: $frontend | Generator: $generator | Runner: $env:RUNNER_OS $env:ImageVersion"
       - name: Run desktop metadata tests
+        if: contains(fromJSON('["lifecycle", "stress", "recovery"]'), matrix.scenario.mode)
         shell: pwsh
         run: |
           $metadataArgs = @('--mode', $env:METADATA_MODE, '--profile', $env:METADATA_PROFILE, '--seed', $env:METADATA_SEED, '--editing', $env:METADATA_EDITING)
           if ($env:METADATA_OPERATIONS) { $metadataArgs += @('--operations', $env:METADATA_OPERATIONS) }
           if ($env:METADATA_KEEP_FAILED_SOLUTION -eq 'true') { $metadataArgs += '--keep-failed-solution' }
           npm run test:desktop:metadata -- @metadataArgs
+      - name: Run native workspace regression
+        if: matrix.scenario.mode == 'workspaces'
+        run: npm run test:desktop:workspaces
+      - name: Run native Function and transaction regressions
+        if: matrix.scenario.mode == 'generator'
+        working-directory: submodules/datam8-generator
+        run: uv run --frozen --all-extras pytest tests/test_016_base_rename.py tests/test_016_function_files.py tests/test_082_workspace.py --junitxml=../../artifacts/generator-persistence.xml
+      - name: Run frontend and metadata helper tests
+        if: matrix.scenario.mode == 'unit'
+        shell: pwsh
+        run: |
+          node --test scripts/metadata-tests/helpers.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --workspace apps/web run test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
+        if: always() && matrix.scenario.mode != 'unit'
         with:
-          name: desktop-metadata-${{ env.METADATA_MODE }}-${{ env.METADATA_PROFILE }}
-          path: artifacts/desktop-metadata-results
+          name: desktop-metadata-${{ matrix.scenario.name }}
+          path: |
+            artifacts/desktop-metadata-results
+            artifacts/desktop-workspace-results
+            artifacts/generator-persistence.xml
           if-no-files-found: warn
           retention-days: 7
+
+  gate:
+    name: Windows metadata merge gate
+    if: always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || inputs.mode == 'gate')
+    needs: [plan, metadata]
+    runs-on: windows-2025
+    steps:
+      - shell: pwsh
+        env:
+          PLAN: ${{ needs.plan.result }}
+          WINDOWS_SCENARIOS: ${{ needs.metadata.result }}
+        run: |
+          if ($env:PLAN -ne 'success' -or $env:WINDOWS_SCENARIOS -ne 'success') {
+            throw 'The combined frontend and Generator Windows gate did not pass.'
+          }

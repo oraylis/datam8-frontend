@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -7,9 +8,9 @@ import { expect } from '@playwright/test';
 import { backendPids } from '../desktop-workspace-test-support.mjs';
 import { filesIn } from './fixture.mjs';
 
+import { isPersistenceRequest, operationTiming, round, stats } from './measurements.mjs';
+
 const exec = promisify(execFile);
-const apiSave = '/model/save';
-const round = value => Math.round(value * 100) / 100;
 
 function fileStamps(roots) {
   const snapshot = new Map();
@@ -48,29 +49,37 @@ async function backendMemoryKiB(pids) {
   return rows.reduce((total, [pid, , rss]) => total + (descendants.has(pid) ? rss : 0), 0);
 }
 
-function stats(values) {
-  const ordered = values.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!ordered.length) return [0, '—', '—', '—', '—', '—'];
-  const median = ordered.length % 2
-    ? ordered[(ordered.length - 1) / 2]
-    : round((ordered[ordered.length / 2 - 1] + ordered[ordered.length / 2]) / 2);
-  const percentile = p => ordered[Math.ceil(p * ordered.length) - 1];
-  return [rows.length, ordered[0], ordered.at(-1), median, percentile(0.95),
-    ordered.length >= 100 ? percentile(0.99) : '—'];
-}
-
 export function createReport(directory, configuration, fixture, started) {
   const roots = { '': fixture.root, 'external-output/': fixture.externalOutput };
   const operations = [];
   const memory = [];
   const requests = new Map();
   const events = [];
+  const expectedEvents = [];
   const frontend = [];
   const desktop = [];
   const tokens = new Set();
   let active;
   let traceNumber = 0;
   let previousFiles = fileStamps(roots);
+  const hashes = new Map([...previousFiles.keys()].map(file => [file, hash(file)]));
+
+  function hash(file) {
+    const [prefix, root] = Object.entries(roots).findLast(([prefix]) => file.startsWith(prefix));
+    return createHash('sha256').update(fs.readFileSync(path.join(root, file.slice(prefix.length)))).digest('hex');
+  }
+
+  function assertUnchangedFiles() {
+    const current = fileStamps(roots);
+    expect([...current.keys()].sort(), 'Persisted file inventory').toEqual([...hashes.keys()].sort());
+    expect([...current.keys()].filter(file => hash(file) !== hashes.get(file)),
+      'File contents changed outside an observed operation').toEqual([]);
+  }
+
+  function confirmPersistence() {
+    if (active) active.persistenceConfirmedAt = performance.now();
+  }
+
 
   const redact = text => {
     let output = String(text).replace(/(Bearer\s+|--(?:datam8-)?token[=\s]+)[^\s"'\\]+/gi, '$1[redacted]');
@@ -87,16 +96,44 @@ export function createReport(directory, configuration, fixture, started) {
   async function attach(page, port) {
     const token = await page.evaluate(() => window.desktop.token);
     if (token) tokens.add(token);
+    await page.exposeBinding('recordMetadataMutation', (source, stamp) => {
+      if (source.page !== page || !active) return;
+      const timestamp = stamp - performance.timeOrigin;
+      if (timestamp >= active.started && (active.uiEnded === null || timestamp <= active.uiEnded)) {
+        active.mutationAt = Math.max(active.mutationAt ?? active.started, timestamp);
+      }
+    });
+    await page.evaluate(() => {
+      const notify = event => {
+        if (!event.isTrusted) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        const control = target.closest('button, [role=option], [role=menuitem]');
+        const label = control?.getAttribute('aria-label') || control?.textContent?.trim() || '';
+        const mutationButton = control?.getAttribute('role') === 'option' ||
+          /^(add|apply|create|delete|duplicate|generate|move|remove|save)/i.test(label);
+        if (event.type === 'click' ? !mutationButton : target.matches('.sidebar__filter-input')) return;
+        void window.recordMetadataMutation(performance.timeOrigin + performance.now()).catch(() => {});
+      };
+      for (const type of ['input', 'change', 'click', 'drop']) document.addEventListener(type, notify, true);
+    });
     const origin = 'http://127.0.0.1:' + port;
     const finish = (request, failed) => {
       const entry = requests.get(request);
       if (!entry) return;
+      entry.ended = performance.now();
       const timing = request.timing();
       entry.durationMs = round(timing.responseEnd >= 0 ? timing.responseEnd : performance.now() - entry.started);
-      entry.afterUiMs = entry.operation?.uiEnded ? round(performance.now() - entry.operation.uiEnded) : null;
       if (failed) entry.failure = request.failure()?.errorText || 'Request failed';
       if (failed || entry.status >= 400) {
-        events.push({ type: 'api', method: entry.method, path: entry.path, status: entry.status, failure: entry.failure });
+        const event = { type: 'api', method: entry.method, path: entry.path, status: entry.status, failure: entry.failure };
+        const permission = entry.operation?.expectedError;
+        if (permission && !entry.operation.expectedFailure && permission(event)) {
+          entry.operation.expectedFailure = event;
+          expectedEvents.push(event);
+        } else {
+          events.push(event);
+        }
       }
       requests.delete(request);
     };
@@ -130,10 +167,6 @@ export function createReport(directory, configuration, fixture, started) {
   }
 
   async function stopTrace(page, failed) {
-    if (!failed) {
-      await page.context().tracing.stop();
-      return;
-    }
     const raw = path.join(path.dirname(fixture.root), 'trace-raw.zip');
     const suffix = ++traceNumber;
     await page.context().tracing.stop({ path: raw });
@@ -149,10 +182,11 @@ export function createReport(directory, configuration, fixture, started) {
         }
       }
     }
-    zip.writeZip(path.join(directory, 'trace-' + suffix + '.zip'));
+    zip.writeZip(path.join(directory, (failed ? 'failure-trace-' : 'trace-') + suffix + '.zip'));
+    fs.unlinkSync(raw);
   }
 
-  async function measure({ operation, entityType, entity = '', files = [], steps, details }, action, verify = async () => {}) {
+  async function measure({ operation, entityType, entity = '', files = [], steps, details, expectedError, diagnostic = false }, action, verify = async () => {}) {
     const row = {
       index: operations.length + 1,
       operation,
@@ -164,6 +198,10 @@ export function createReport(directory, configuration, fixture, started) {
       requests: [],
       started: performance.now(),
       uiEnded: null,
+      mutationAt: null,
+      persistenceConfirmedAt: null,
+      expectedError,
+      diagnostic,
       status: 'failed',
     };
     operations.push(row);
@@ -175,21 +213,33 @@ export function createReport(directory, configuration, fixture, started) {
       row.uiEnded = performance.now();
       await verify(result);
       await expect.poll(() => [...requests.values()].some(entry => entry.operation === row), { timeout: 30_000 }).toBe(false);
-      row.verificationMs = round(performance.now() - row.uiEnded);
+      const persistenceEnd = row.persistenceConfirmedAt ??
+        row.requests.filter(isPersistenceRequest).at(-1)?.ended ?? row.uiEnded;
+      row.verificationMs = round(performance.now() - Math.max(row.uiEnded, persistenceEnd));
+      if (expectedError) expect(row.expectedFailure, 'Expected one backend error').toBeDefined();
       expect(events.slice(eventIndex), 'Unexpected backend failures or renderer exceptions').toEqual([]);
       const after = fileStamps(roots);
       row.changedFiles = changedFiles(previousFiles, after);
       previousFiles = after;
       expect(row.changedFiles.filter(file => !files.includes(file)), 'Unexpected files changed').toEqual([]);
+      for (const file of row.changedFiles) {
+        if (after.has(file)) hashes.set(file, hash(file));
+        else hashes.delete(file);
+      }
       row.status = 'passed';
       return result;
     } catch (error) {
-      row.changedFiles ??= changedFiles(previousFiles, fileStamps(roots));
+      try {
+        row.changedFiles ??= changedFiles(previousFiles, fileStamps(roots));
+      } catch (snapshotError) {
+        events.push({ type: 'snapshot-error', message: redact(snapshotError.message) });
+      }
       row.error = redact(error.message);
       throw new Error('Seed ' + configuration.seed + ', operation ' + row.index + ' (' + operation + ' ' + entityType + ' ' + entity + '): ' + row.error);
     } finally {
       active = undefined;
-      row.uiMs = round((row.uiEnded ?? performance.now()) - row.started);
+      row.uiEnded ??= performance.now();
+      delete row.expectedError;
       row.elapsedMs = round(performance.now() - row.started);
     }
   }
@@ -201,28 +251,13 @@ export function createReport(directory, configuration, fixture, started) {
     memory.push({ label, operationIndex: operations.length, electron, backendWorkingSetKiB: await backendMemoryKiB(await backendPids(app)) });
   }
 
-  function write(runError) {
-    const measurements = operations.map(({ requests, started, uiEnded, ...row }) => {
-      const api = requests.map(({ operation, started: requestStart, ...item }) => ({
-        ...item, startMs: round(requestStart - started),
-      }));
-      const saves = api.filter(({ path }) => path === apiSave);
-      return {
-        ...row,
-        api,
-        apiRequestCount: api.length,
-        saveRequestCount: saves.length,
-        saveRequestTotalMs: round(saves.reduce((total, entry) => total + (entry.durationMs ?? 0), 0)),
-        firstSaveStartMs: saves[0]?.startMs ?? null,
-        firstSaveAfterUiMs: saves.length && uiEnded !== null ? round(saves[0].startMs - (uiEnded - started)) : null,
-        changedFileCount: row.changedFiles?.length ?? null,
-      };
-    });
+  function write(runError, diagnostics = []) {
+    const measurements = operations.map(operationTiming);
     const error = runError ? redact(runError.message) : null;
     const durationMs = round(performance.now() - started);
     const json = (file, value) => fs.writeFileSync(path.join(directory, file), redact(JSON.stringify(value, null, 2)) + '\n');
     const { operations: requestedOperations, ...run } = configuration;
-    json('measurements.json', { ...run, requestedOperations, durationMs, error, memory, operations: measurements, events });
+    json('measurements.json', { ...run, requestedOperations, durationMs, error, memory, operations: measurements, events, expectedEvents, diagnostics });
     fs.writeFileSync(path.join(directory, 'operations.jsonl'), measurements.map(row => redact(JSON.stringify({
       seed: configuration.seed, index: row.index, operation: row.operation, entityType: row.entityType,
       entity: row.entity, details: row.details, steps: row.steps, status: row.status, error: row.error,
@@ -230,27 +265,50 @@ export function createReport(directory, configuration, fixture, started) {
     json('renderer.log.json', frontend);
     // Join chunks before redacting to catch a token split between writes.
     fs.writeFileSync(path.join(directory, 'desktop-backend.log'), redact(desktop.map(row => row.text).join('')));
-    const grouped = Map.groupBy(measurements, row => row.entityType + ' / ' + row.operation);
+    const baseline = measurements.filter(row => !row.diagnostic);
+    const grouped = Map.groupBy(baseline, row =>
+      row.entityType + ' / ' + row.operation + ' / ' + row.modelEntities);
+    const byRequest = Map.groupBy(baseline.flatMap(row => row.api.map(request => ({
+      ...request, modelEntities: row.modelEntities,
+    }))), request => request.method + ' ' + request.endpoint + ' / ' + request.modelEntities);
     const summary = [
       '# Desktop metadata ' + configuration.mode,
       '',
       '**' + (error ? 'Failed' : 'Passed') + '** · ' + configuration.profile + ' · seed ' + configuration.seed +
-        ' · ' + measurements.length + ' measured operations · ' + durationMs + ' ms',
+        ' · ' + measurements.filter(row => row.status === 'passed').length + '/' + measurements.length + ' operations passed · ' + durationMs + ' ms',
       '',
-      '| Entity / operation | Timing | Samples | Min (ms) | Max (ms) | Median (ms) | P95 (ms) | P99 (ms) | Failures |',
+      '**Frontend:** ' + configuration.runtime.frontend + ' · **Generator:** ' + configuration.runtime.generator,
+      '',
+      '**Runtime:** ' + configuration.runtime.platform + ' ' + configuration.runtime.arch + ' · Node ' +
+        configuration.runtime.node + ' · Python ' + configuration.runtime.python + ' · Electron ' + configuration.runtime.electron,
+      '',
+      '| Entity / operation / model size | Timing | Samples | Min (ms) | Max (ms) | Median (ms) | P95 (ms) | P99 (ms) | Failures |',
       '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
       ...[...grouped].flatMap(([key, rows]) => {
         const failed = round(rows.filter(row => row.status === 'failed').length * 100 / rows.length) + '%';
         const samples = [
-          ['UI', rows.map(row => row.uiMs), failed],
-          ['API request', rows.flatMap(row => row.api.map(request => request.durationMs)), '—'],
-          ['Save per operation', rows.filter(row => row.saveRequestCount).map(row => row.saveRequestTotalMs), '—'],
+          ['Interaction', rows.map(row => row.interactionMs), failed],
+          ['Autosave delay', rows.map(row => row.autosaveDelayMs), '—'],
+          ['Persistence', rows.map(row => row.persistenceMs), '—'],
+          ['Save per operation', rows.map(row => row.saveDurationMs), '—'],
+          ['Verification', rows.map(row => row.verificationMs), '—'],
         ];
-        return samples.filter(([, durations]) => durations.length).map(([label, durations, failures]) =>
+        return samples.filter(([, durations]) => durations.some(Number.isFinite)).map(([label, durations, failures]) =>
           '| ' + [key, label, ...stats(durations), failures].join(' | ') + ' |');
       }),
       '',
-      'UI timings include Playwright input and waits for interactive completion. API and Save timings use observed backend requests. Verification, changed files and memory samples are in measurements.json.',
+      '## API measurements',
+      '',
+      '| Method / endpoint / model size | Samples | Min (ms) | Max (ms) | Median (ms) | P95 (ms) | P99 (ms) | Failures |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      ...[...byRequest].map(([key, rows]) => '| ' + [
+        key, ...stats(rows.map(row => row.apiDurationMs)),
+        round(rows.filter(row => row.failure || row.status >= 400).length * 100 / rows.length) + '%',
+      ].join(' | ') + ' |'),
+      '',
+      'Expected backend errors: ' + expectedEvents.length + '. Controlled failure and delay scenarios are listed in measurements.json.',
+      '',
+      'The measurements include observed browser input, API timing and persistence acknowledgements. Verification, changed files and memory samples are in measurements.json.',
       ...(error ? ['', 'Failed during operation ' + (measurements.at(-1)?.index ?? 'setup') + '. See measurements.json for details.'] : []),
       '',
     ].join('\n');
@@ -258,5 +316,5 @@ export function createReport(directory, configuration, fixture, started) {
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
   }
 
-  return { attach, captureProcess, stopTrace, measure, sampleMemory, write, redact, events };
+  return { attach, captureProcess, stopTrace, measure, sampleMemory, write, redact, events, assertUnchangedFiles, confirmPersistence };
 }

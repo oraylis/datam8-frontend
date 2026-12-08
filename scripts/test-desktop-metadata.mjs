@@ -1,12 +1,18 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { createRequire } from 'node:module';
 import { expect } from '@playwright/test';
 import { backendPids, launchDesktopWorkspace, pinnedPython, selectSolutionFile } from './desktop-workspace-test-support.mjs';
 import { baseLifecycle } from './metadata-tests/base-lifecycle.mjs';
 import { assertPersistedModel, createMetadataFixture, entityFile, profiles, readJson, validateOnDisk } from './metadata-tests/fixture.mjs';
 import { modelLifecycle } from './metadata-tests/model-lifecycle.mjs';
+import { preserveFailure } from './metadata-tests/measurements.mjs';
+import { interleavedEditorSaves } from './metadata-tests/rapid-lifecycle.mjs';
+import { configureTransactionFault, persistenceRecovery } from './metadata-tests/recovery.mjs';
+import { solutionLifecycle } from './metadata-tests/solution-lifecycle.mjs';
 import { createReport } from './metadata-tests/report.mjs';
 import { rapidEdits, stressMetadata } from './metadata-tests/stress.mjs';
 import { button, modelActions, modelNavigation, selectModel, waitFor } from './metadata-tests/ui.mjs';
@@ -22,7 +28,7 @@ const { values } = parseArgs({
   },
 });
 if (!Object.hasOwn(profiles, values.profile)) throw new Error('Choose profile small, medium or large.');
-if (!['lifecycle', 'stress'].includes(values.mode)) throw new Error('Choose mode lifecycle or stress.');
+if (!['lifecycle', 'stress', 'recovery'].includes(values.mode)) throw new Error('Choose mode lifecycle, stress or recovery.');
 if (!['sequential', 'rapid', 'mixed'].includes(values.editing)) throw new Error('Choose editing sequential, rapid or mixed.');
 const size = profiles[values.profile];
 const seed = Number(values.seed);
@@ -33,10 +39,31 @@ if (!/^\d+$/.test(values.seed) || !Number.isInteger(seed) || seed < 0 || seed > 
 if (values.operations !== undefined && (!/^\d+$/.test(values.operations) || !Number.isSafeInteger(operations) || operations < 1)) {
   throw new Error('Operations must be a positive integer.');
 }
-if (values.mode === 'lifecycle' && values.operations !== undefined) throw new Error('Use --operations with --mode stress.');
+if (values.mode !== 'stress' && values.operations !== undefined) throw new Error('Use --operations with --mode stress.');
 if (!fs.existsSync(pinnedPython)) throw new Error('Prepare the pinned Generator with uv sync --frozen --all-extras in submodules/datam8-generator.');
 
+const repo = path.resolve(import.meta.dirname, '..');
+const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+const runtime = {
+  frontend: revision(repo),
+  frontendPrHead: process.env.DATAM8_METADATA_PR_HEAD || null,
+  generator: revision(path.join(repo, 'submodules/datam8-generator')),
+  model: revision(path.join(repo, 'submodules/datam8-generator/datam8-model')),
+  platform: process.platform,
+  os: os.release(),
+  arch: process.arch,
+  runner: process.env.RUNNER_OS || 'local',
+  runnerImage: process.env.ImageOS || null,
+  runnerImageVersion: process.env.ImageVersion || null,
+  logicalCpus: os.availableParallelism(),
+  totalMemoryBytes: os.totalmem(),
+  node: process.version,
+  python: execFileSync(pinnedPython, ['--version'], { encoding: 'utf8', windowsHide: true }).trim(),
+  electron: createRequire(path.join(repo, 'apps/desktop/package.json'))('electron/package.json').version,
+};
+
 const configuration = {
+  runtime,
   profile: values.profile,
   mode: values.mode,
   editing: values.mode === 'stress' ? values.editing : null,
@@ -54,7 +81,8 @@ const tempRoot = fs.realpathSync.native(os.tmpdir());
 const temp = fs.mkdtempSync(path.join(tempRoot, 'datam8-metadata-'));
 if (path.dirname(temp) !== tempRoot) throw new Error('Unexpected temporary directory.');
 
-let app, page, fixture, report, failure, tracing;
+let app, page, fixture, report, failure, tracing, fault;
+const diagnostics = [];
 
 async function launch() {
   ({ app, page } = await launchDesktopWorkspace(path.join(temp, 'Profile'), {
@@ -64,6 +92,7 @@ async function launch() {
       PYTHONHOME: '',
       PYTHONNOUSERSITE: '1',
       PYTHONDONTWRITEBYTECODE: '1',
+      ...fault?.backendEnv,
     },
     onLaunch: report.captureProcess,
   }));
@@ -76,9 +105,9 @@ async function launch() {
   tracing = true;
 }
 
-async function open(operation) {
+async function open(operation, files = []) {
   await selectSolutionFile(app, fixture.solution);
-  await report.measure({ operation, entityType: 'Solution' }, async () => {
+  await report.measure({ operation, entityType: 'Solution', files, diagnostic: configuration.mode === 'recovery' }, async () => {
     await page.getByTitle('Open', { exact: true }).click();
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()),
       { timeout: 70_000 }).toContain(fixture.solution);
@@ -93,6 +122,7 @@ async function open(operation) {
 async function checkpoint(label) {
   await expect(page.locator('.worktab__dot')).toHaveCount(0);
   await assertPersistedModel(page, fixture);
+  report.assertUnchangedFiles();
   expect(report.events, 'Unexpected backend failures or renderer exceptions').toEqual([]);
   await report.sampleMemory(app, label);
 }
@@ -122,14 +152,43 @@ async function duplicateNameConflict() {
   });
 }
 
-async function generate() {
+async function generate({ withDraft = false } = {}) {
   const file = path.join(fixture.externalOutput, 'hello.txt');
   await page.getByRole('button', { name: 'Toggle generator' }).click();
   const panel = page.locator('.generator-panel');
-  await report.measure({ operation: 'generate', entityType: 'Solution', files: ['external-output/hello.txt'] }, async () => {
-    await button(panel, 'Generate').click();
-    await expect(button(panel, 'Generate')).toBeEnabled({ timeout: 60_000 });
-  }, () => waitFor(() => fs.readFileSync(file, 'utf8').trim(), file).toBe('Hello world'));
+  const customer = fixture.entities.get('Customer');
+  const draft = 'Saved through the generator barrier';
+  const persisted = [];
+  const onResponse = response => {
+    const route = new URL(response.url()).pathname;
+    if (response.ok() && response.request().method() === 'POST' && route === '/model/save') persisted.push(route);
+  };
+  page.on('response', onResponse);
+  try {
+    await report.measure({
+      operation: withDraft ? 'generate-with-pending-edit' : 'generate', entityType: 'Solution',
+      files: ['external-output/hello.txt', 'external-output/customer-description.txt', ...(withDraft ? [entityFile(customer)] : [])],
+    }, async () => {
+      if (withDraft) {
+        await selectModel(page, 'Customer');
+        await page.getByPlaceholder('Describe this entity', { exact: true }).fill(draft);
+      }
+      await button(panel, 'Generate').click();
+    }, async () => {
+      await waitFor(() => fs.readFileSync(file, 'utf8').trim(), file).toBe('Hello world');
+      await expect(button(panel, 'Generate')).toBeEnabled({ timeout: 60_000 });
+      await waitFor(() => fs.readFileSync(path.join(fixture.externalOutput, 'customer-description.txt'), 'utf8').trim())
+        .toBe('Hello ' + (withDraft ? draft : customer.description));
+      report.confirmPersistence();
+      if (withDraft) {
+        expect(persisted).toEqual(['/model/save']);
+        expect(readJson(path.join(fixture.root, entityFile(customer))).description).toBe(draft);
+        customer.description = draft;
+      }
+    });
+  } finally {
+    page.off('response', onResponse);
+  }
   await button(panel, 'Close generator panel').click();
 }
 
@@ -154,8 +213,17 @@ async function close() {
   })).toEqual([]);
 }
 
+async function restart(operation, files) {
+  await close();
+  await launch();
+  await open(operation, files);
+  await checkpoint(operation);
+  return page;
+}
+
 try {
   fixture = createMetadataFixture(temp, size);
+  if (configuration.mode === 'recovery') fault = configureTransactionFault(temp, fixture.solution);
   report = createReport(directory, configuration, fixture, runStarted);
   await launch();
   await open('open');
@@ -163,6 +231,7 @@ try {
 
   const model = modelActions(page, fixture, report);
   if (configuration.mode === 'lifecycle') {
+    await solutionLifecycle(app, page, fixture, report);
     await baseLifecycle(page, fixture, report);
     await checkpoint('base');
     await duplicateNameConflict();
@@ -171,11 +240,17 @@ try {
     await rapidEdits(page, model, report, entities, [0, 1, 0, 1].map((index, i) => ({
       entity: entities[index], description: 'Lifecycle tab edit ' + (i + 1),
     })));
+  } else if (configuration.mode === 'recovery') {
+    await persistenceRecovery({
+      page, fixture, report, fault, restart,
+      makeModel: currentPage => modelActions(currentPage, fixture, report),
+    });
   } else {
-    await stressMetadata(page, fixture, model, report, configuration, checkpoint);
+    if (configuration.editing === 'rapid') await interleavedEditorSaves(page, fixture, model, report);
+    await stressMetadata(page, fixture, model, report, configuration, checkpoint, reload);
   }
   await checkpoint('edited');
-  await generate();
+  await generate({ withDraft: configuration.mode === 'lifecycle' || configuration.editing === 'rapid' });
   await reload();
   await checkpoint('reloaded');
   await close();
@@ -188,30 +263,35 @@ try {
 } catch (error) {
   failure = error;
   if (page && !page.isClosed()) {
-    await page.screenshot({ path: path.join(directory, 'failure.png'), timeout: 5_000 }).catch(() => {});
-    if (tracing) await report.stopTrace(page, true).catch(traceError => {
-      report.events.push({ type: 'trace-error', message: traceError.message });
-    });
+    await page.screenshot({ path: path.join(directory, 'failure.png'), timeout: 5_000 })
+      .catch(error => { failure = preserveFailure(failure, error, diagnostics, 'screenshot'); });
+    if (tracing) await report.stopTrace(page, true)
+      .catch(error => { failure = preserveFailure(failure, error, diagnostics, 'trace'); });
   }
   if (fixture && values['keep-failed-solution']) {
-    const copy = path.join(directory, 'solution');
-    fs.cpSync(fixture.root, copy, { recursive: true });
-    const descriptorFile = path.join(copy, path.basename(fixture.solution));
-    const descriptor = readJson(descriptorFile);
-    descriptor.generatorTargets[0].outputPath = 'Output/reproduced';
-    fs.writeFileSync(descriptorFile, JSON.stringify(descriptor, null, 2) + '\n');
+    try {
+      const copy = path.join(directory, 'solution');
+      fs.cpSync(fixture.root, copy, { recursive: true });
+      const descriptorFile = path.join(copy, path.basename(fixture.solution));
+      const descriptor = readJson(descriptorFile);
+      descriptor.generatorTargets[0].outputPath = 'Output/reproduced';
+      fs.writeFileSync(descriptorFile, JSON.stringify(descriptor, null, 2) + '\n');
+    } catch (error) {
+      failure = preserveFailure(failure, error, diagnostics, 'copy-fixture');
+    }
   }
-  process.exitCode = 1;
 } finally {
-  await app?.close().catch(error => {
-    failure ??= error;
-    process.exitCode = 1;
-  });
+  await app?.close().catch(error => { failure = preserveFailure(failure, error, diagnostics, 'close'); });
+  await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    .catch(error => { failure = preserveFailure(failure, error, diagnostics, 'cleanup'); });
+  const cleanMessage = message => report?.redact(message) ?? message;
+  if (failure) console.error(cleanMessage(failure.message));
   try {
-    report?.write(failure);
-    if (failure) console.error(report?.redact(failure.message) ?? failure.message);
-    console.log('Metadata artifacts: ' + directory);
-  } finally {
-    await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    report?.write(failure, diagnostics);
+  } catch (error) {
+    failure = preserveFailure(failure, error, diagnostics, 'report');
+    console.error('Report creation failed: ' + cleanMessage(error.message));
   }
+  if (failure) process.exitCode = 1;
+  console.log('Metadata artifacts: ' + directory);
 }

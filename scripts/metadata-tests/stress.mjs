@@ -1,8 +1,9 @@
 import { expect } from '@playwright/test';
 import { archive, entityFile, primary } from './fixture.mjs';
+import { stressEditors } from './stress-editors.mjs';
 import { selectModel, switchModelTab, waitFor } from './ui.mjs';
 
-function randomFromSeed(seed) {
+export function randomFromSeed(seed) {
   let state = seed;
   return limit => {
     // A 32-bit LCG also produces a deterministic sequence for seed zero.
@@ -31,29 +32,55 @@ export async function rapidEdits(page, model, report, entities, edits, startInde
   }, async () => {
     const expected = new Map(edits.map(({ entity, description }) => [entity, description]));
     for (const [entity, description] of expected) {
-      await waitFor(() => model.read(entity).description, entity.name).toBe(description);
+      await waitFor(() => model.read(entity), entity.name).toMatchObject({ description, displayName: description + ' display' });
       await switchModelTab(page, entity.name);
       await expect(page.getByPlaceholder('Describe this entity', { exact: true })).toHaveValue(description);
       entity.description = description;
+      entity.displayName = description + ' display';
     }
   });
 }
 
-export async function stressMetadata(page, fixture, model, report, config, checkpoint) {
+export async function stressMetadata(page, fixture, model, report, config, checkpoint, reload) {
   const random = randomFromSeed(config.seed);
   const choose = list => list[random(list.length)];
   const editable = [];
   const anchors = [fixture.entities.get('Customer'), fixture.entities.get('Fixture0001')];
+  const editors = stressEditors(page, fixture, model, report);
   let completed = 0;
 
   async function sequential() {
     const index = completed + 1;
-    const actions = ['update'];
+    const actions = ['update', 'base', 'attributes', 'property', 'source', 'relationship', 'transformation', 'folder', 'reload'];
     if (editable.length < 24) actions.push('create', ...(editable.length ? ['clone'] : []));
     if (editable.length) actions.push('rename', 'move', 'delete');
     const action = choose(actions);
     const target = action === 'update' ? choose([...anchors, ...editable]) : choose(editable);
     switch (action) {
+      case 'base':
+        await editors.base(index, random);
+        break;
+      case 'attributes':
+        await editors.attributes(index, random);
+        break;
+      case 'property':
+        await editors.property();
+        break;
+      case 'source':
+        await editors.linkage(false);
+        break;
+      case 'relationship':
+        await editors.linkage(true);
+        break;
+      case 'transformation':
+        await editors.transformation(index, random);
+        break;
+      case 'folder':
+        await editors.folder(index, random);
+        break;
+      case 'reload':
+        await reload();
+        break;
       case 'create':
         editable.push(await model.create('Stress_' + index, choose([primary, archive])));
         break;

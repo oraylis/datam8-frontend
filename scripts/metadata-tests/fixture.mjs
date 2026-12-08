@@ -41,6 +41,7 @@ export function createMetadataFixture(temp, profile) {
     ['DataTypes', 'dataTypes', [
       { name: 'int', displayName: 'Integer', targets: { test: 'integer' } },
       { name: 'text', displayName: 'Text', targets: { test: 'text' } },
+      { name: 'LegacyInteger', displayName: 'Legacy Integer', targets: { test: 'integer' } },
     ]],
     ['DataSourceTypes', 'dataSourceTypes', [{
       name: 'FixtureSourceType',
@@ -83,7 +84,7 @@ export function createMetadataFixture(temp, profile) {
   for (let index = 0; index < profile.entities; index++) {
     const name = index === 0 ? 'Customer' : 'Fixture' + String(index).padStart(4, '0');
     const folder = index % 2 === 0 ? primary : archive;
-    const entity = { id: index + 1, name, folder, description: 'Synthetic ' + name };
+    const entity = { id: index + 1, name, folder, displayName: name, description: 'Synthetic ' + name };
     entities.set(name, entity);
     writeJson(path.join(root, entityFile(entity)), {
       ...original,
@@ -96,15 +97,27 @@ export function createMetadataFixture(temp, profile) {
           stepNo, name: 'Shared' + stepNo, kind: 'function', function: { source: 'shared.py' },
         })),
       } : {}),
+      ...(index === 4 ? { transformations: [
+        { stepNo: 1, name: 'SharedPeer', kind: 'function', function: { source: 'shared.py' } },
+      ] } : {}),
       ...(index === 2 ? { properties: [{ property: 'Tier', value: 'Silver' }] } : {}),
       attributes: Array.from({ length: profile.attributes }, (_, i) => ({
         ...original.attributes[0],
         ordinalNumber: i + 1,
         name: 'Column' + String(i + 1).padStart(3, '0'),
+        ...(index === 3 && i === 0 ? { dataType: { type: 'LegacyInteger', nullable: false } } : {}),
       })),
     });
   }
 
+  fs.appendFileSync(path.join(root, 'Generate/test/__modules/payloads.py'), [
+    '',
+    '@register_payload("hello.jinja2", order=2)',
+    'def persisted_customer(model, _cache):',
+    '    entity = next(wrapper.entity for wrapper in model.modelEntities.values() if wrapper.entity.name == "Customer")',
+    '    return [BasePayload(data={"message": entity.description}, output_path=Path("customer-description.txt"))]',
+    '',
+  ].join('\n'));
   const descriptor = readJson(solution);
   descriptor.generatorTargets[0].outputPath = externalOutput;
   descriptor.generatorTargets.push({ name: 'secondary', sourcePath: 'Generate/test', outputPath: 'Output/secondary' });
@@ -147,29 +160,62 @@ export async function assertPersistedModel(page, fixture) {
   }
 
   const byName = new Map(result.model.model_entities.map(row => [row.entity.name, row]));
-  const modelIds = new Set(result.model.model_entities.map(row => row.entity.id));
+  const byId = new Map(result.model.model_entities.map(({ entity }) => [entity.id, entity]));
   const namesOf = type => new Set(result.model.base_entities
     .filter(row => row.locator.entityType === type).map(row => row.entity.name));
   const attributeTypes = namesOf('attributeTypes');
   const dataTypes = namesOf('dataTypes');
   const dataSources = namesOf('dataSources');
+  const dataSourceTypes = namesOf('dataSourceTypes');
+  const propertyNames = namesOf('properties');
+  const propertyValues = new Set(result.model.base_entities.filter(row => row.locator.entityType === 'propertyValues')
+    .map(({ entity }) => JSON.stringify([entity.property, entity.name])));
+  const propertiesWithValues = new Set([...propertyValues].map(value => JSON.parse(value)[0]));
+  const verifyProperties = (rows, label) => {
+    for (const { property, value } of rows ?? []) {
+      assert.ok(propertyNames.has(property), label + ': unknown property ' + property);
+      if (propertiesWithValues.has(property)) {
+        assert.ok(propertyValues.has(JSON.stringify([property, value])), label + ': unknown value for ' + property);
+      }
+    }
+  };
+  for (const { entity, locator } of result.model.base_entities) {
+    if (locator.entityType === 'dataSources') assert.ok(dataSourceTypes.has(entity.type), 'Unknown source type on ' + entity.name);
+  }
   const referencedPython = [];
   for (const expected of fixture.entities.values()) {
     const file = path.join(fixture.root, entityFile(expected));
     const disk = readJson(file);
     const backend = byName.get(expected.name);
-    expect(disk).toMatchObject({ name: expected.name, id: expected.id, description: expected.description });
+    expect(disk).toMatchObject({
+      name: expected.name, id: expected.id, description: expected.description,
+      ...(expected.displayName === undefined ? {} : { displayName: expected.displayName }),
+    });
     expect(backend.entity.id).toBe(expected.id);
     expect(backend.locator).toMatchObject({
       entityType: 'modelEntities', folders: expected.folder.split('/'), entityName: expected.name,
     });
+    verifyProperties(disk.properties, file);
+    const columns = new Set(disk.attributes.map(attribute => attribute.name));
+    assert.equal(columns.size, disk.attributes.length, file + ': duplicate attribute names');
     for (const attribute of disk.attributes) {
+      verifyProperties(attribute.properties, file + '/' + attribute.name);
       expect(attributeTypes.has(attribute.attributeType), file + ': unknown attribute type').toBe(true);
       expect(dataTypes.has(attribute.dataType?.type), file + ': unknown data type').toBe(true);
     }
     for (const item of [...(disk.sources ?? []), ...(disk.relationships ?? [])]) {
       const target = item.targetLocation ?? item.sourceLocation;
-      if (typeof target === 'number') expect(modelIds.has(target), file + ': unknown target ID').toBe(true);
+      if (typeof target === 'number') {
+        const referenced = byId.get(target);
+        assert.ok(referenced, file + ': unknown target ID ' + target);
+        const remoteColumns = new Set(referenced.attributes.map(attribute => attribute.name));
+        for (const { sourceName, targetName } of item.mapping ?? item.attributes ?? []) {
+          const [sourceColumns, targetColumns] = item.sourceLocation === undefined
+            ? [columns, remoteColumns] : [remoteColumns, columns];
+          assert.ok(sourceColumns.has(sourceName) && targetColumns.has(targetName), file + ': invalid internal column mapping');
+        }
+      }
+      verifyProperties(item.properties, file);
       if (item.dataSource) expect(dataSources.has(item.dataSource), file + ': unknown data source').toBe(true);
     }
     for (const step of (disk.transformations ?? []).filter(step => step.kind === 'function')) {
@@ -186,6 +232,7 @@ export async function assertPersistedModel(page, fixture) {
     const file = 'Model/' + folder + '/.properties.json';
     const disk = readJson(path.join(fixture.root, file));
     expect(disk.folders).toEqual(expect.arrayContaining([expect.objectContaining({ id: entity.id })]));
+    verifyProperties(disk.folders.find(row => row.id === entity.id)?.properties, file);
     return file;
   });
   expect(files.filter(file => file.endsWith('/.properties.json')).sort()).toEqual(folderFiles.sort());

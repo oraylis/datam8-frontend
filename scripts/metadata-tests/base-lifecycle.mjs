@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { archive, entityFile, primary, readJson } from './fixture.mjs';
@@ -64,6 +65,50 @@ async function scopeLifecycle(page, report, editor, descriptor, item, name) {
     () => waitFor(() => item(name)?.scopes?.[0]?.type).toBe('folder'));
   await report.measure(descriptor('remove-scope', name), () => card.getByTitle('Remove', { exact: true }).click(),
     () => waitFor(() => item(name)?.scopes?.length ?? 0).toBe(0));
+}
+
+async function refactorPopulatedZone(page, fixture, report, editor) {
+  await openBase(page, 'Zones');
+  await row(page, 'Core').click();
+  const baseFile = fileFor('Zones');
+  const json = file => readJson(path.join(fixture.root, file));
+  const readZone = () => json(baseFile).zones[0];
+  await report.measure({
+    operation: 'rename-referenced', entityType: 'Zones', entity: 'Core', files: [baseFile],
+  }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleZone'), async () => {
+    await waitFor(readZone).toMatchObject({ name: 'LifecycleZone', localFolderName: 'Core' });
+    await expect(field(editor, 'Name *')).toHaveValue('LifecycleZone');
+  });
+
+  for (const [from, to] of [['Core', 'LifecycleCore'], ['LifecycleCore', 'Core']]) {
+    const rebase = folder => to + folder.slice(from.length);
+    const entities = [...fixture.entities.values()];
+    const folders = [...fixture.folderIds.entries()];
+    const fromFiles = [
+      ...entities.map(entityFile),
+      ...folders.map(([folder]) => 'Model/' + folder + '/.properties.json'),
+      'Model/' + from + '/Primary/shared.py',
+    ];
+    const toFiles = fromFiles.map(file => file.replace('Model/' + from + '/', 'Model/' + to + '/'));
+    await report.measure({
+      operation: 'move-populated-zone', entityType: 'Zones', entity: 'LifecycleZone',
+      details: { from, to }, files: [baseFile, ...fromFiles, ...toFiles],
+    }, () => fillAndBlur(field(editor, 'Local Folder Name'), to), async () => {
+      await waitFor(() => readZone().localFolderName).toBe(to);
+      await waitFor(() => toFiles.every(file => fs.existsSync(path.join(fixture.root, file)))).toBe(true);
+      await waitFor(() => fromFiles.every(file => !fs.existsSync(path.join(fixture.root, file)))).toBe(true);
+      for (const entity of entities) {
+        expect(json(entityFile({ ...entity, folder: rebase(entity.folder) })).id).toBe(entity.id);
+        entity.folder = rebase(entity.folder);
+      }
+      fixture.folderIds.clear();
+      for (const [folder, id] of folders) {
+        const updated = rebase(folder);
+        expect(json('Model/' + updated + '/.properties.json').folders[0]?.id).toBe(id);
+        fixture.folderIds.set(updated, id);
+      }
+    });
+  }
 }
 
 export async function baseLifecycle(page, fixture, report) {
@@ -164,9 +209,35 @@ export async function baseLifecycle(page, fixture, report) {
     await expect(field(editor, 'Name *')).toHaveValue('LifecycleSourceType');
   });
 
+  await openBase(page, 'Data Types');
+  await row(page, 'Legacy Integer').click();
+  const typed = entityFile(fixture.entities.get('Fixture0003'));
+  await report.measure({
+    operation: 'rename-referenced', entityType: 'Data Types', entity: 'LegacyInteger',
+    files: [fileFor('Data Types'), typed],
+  }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleInteger'), async () => {
+    await waitFor(() => readJson(path.join(fixture.root, typed)).attributes[0]?.dataType)
+      .toMatchObject({ type: 'LifecycleInteger', nullable: false });
+    await expect(field(editor, 'Name *')).toHaveValue('LifecycleInteger');
+  });
+
+  const referenceFile = entityFile(fixture.entities.get('Fixture0002'));
+  await openBase(page, 'Properties');
+  await row(page, 'Tier').click();
+  for (const [oldName, newName] of [['Tier', 'Classification'], ['Classification', 'Tier']]) {
+    await report.measure({
+      operation: 'rename-referenced', entityType: 'Properties', entity: oldName,
+      files: [fileFor('Properties'), fileFor('Property Values'), referenceFile],
+    }, () => fillAndBlur(field(editor, 'Name *'), newName), async () => {
+      await waitFor(() => readJson(path.join(fixture.root, referenceFile)).properties)
+        .toMatchObject([{ property: newName, value: 'Silver' }]);
+      expect(readJson(path.join(fixture.root, fileFor('Property Values'))).propertyValues.map(value => value.property))
+        .toEqual([newName, newName]);
+    });
+  }
+
   await openBase(page, 'Property Values');
   await row(page, 'Silver').click();
-  const referenceFile = entityFile(fixture.entities.get('Fixture0002'));
   await report.measure({
     operation: 'rename-referenced', entityType: 'Property Values', entity: 'Silver',
     files: [fileFor('Property Values'), referenceFile],
@@ -204,4 +275,5 @@ export async function baseLifecycle(page, fixture, report) {
   }, () => choose(page, editor.getByRole('combobox').first(), 'text'), async () => {
     await waitFor(() => readJson(path.join(fixture.root, fileFor('Attribute Types'))).attributeTypes[0]?.defaultType).toBe('text');
   });
+  await refactorPopulatedZone(page, fixture, report, editor);
 }

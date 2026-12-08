@@ -82,7 +82,10 @@ export function seedMetadataFixture(fixture) {
       name: 'Sales', dataModules: [{ name: 'SalesModule' }],
     }]],
     ['Properties', 'properties', [{
-      name: 'Tier', displayName: 'Tier', scopes: [{ type: 'folder' }, { type: 'entity' }, { type: 'propertyValues' }],
+      name: 'Tier', displayName: 'Tier', scopes: [
+        { type: 'folder' }, { type: 'entity' }, { type: 'propertyValues' }, { type: 'dataSource' },
+        { type: 'dataProduct' }, { type: 'dataModule' }, { type: 'zone' },
+      ],
     }]],
     ['PropertyValues', 'propertyValues', [
       { property: 'Tier', name: 'Silver', displayName: 'Silver' },

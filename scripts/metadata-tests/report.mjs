@@ -297,6 +297,7 @@ export function createReport(directory, configuration, fixture, started) {
     // Join chunks before redacting to catch a token split between writes.
     fs.writeFileSync(path.join(directory, 'desktop-backend.log'), redact(desktop.map(row => row.text).join('')));
     const baseline = measurements.filter(row => !row.diagnostic && row.status === 'passed' && !row.expectedFailure);
+    const coverage = Map.groupBy(measurements, row => row.entityType + ' / ' + row.operation);
     const grouped = Map.groupBy(baseline, row =>
       row.entityType + ' / ' + row.operation + ' / ' + row.modelEntities);
     const byRequest = Map.groupBy(baseline.flatMap(row => row.api.map(request => ({
@@ -314,6 +315,17 @@ export function createReport(directory, configuration, fixture, started) {
       '',
       '**Runtime:** ' + configuration.runtime.platform + ' ' + configuration.runtime.arch + ' · Node ' +
         configuration.runtime.node + ' · Python ' + configuration.runtime.python + ' · Electron ' + configuration.runtime.electron,
+      '',
+      '## Executed operation coverage',
+      '',
+      '| Entity type / operation | Items | Passed | Failed |',
+      '| --- | --- | ---: | ---: |',
+      ...[...coverage].map(([key, rows]) => '| ' + [
+        key,
+        [...new Set(rows.map(row => row.entity).filter(Boolean))].join(', ') || '—',
+        rows.filter(row => row.status === 'passed').length,
+        rows.filter(row => row.status === 'failed').length,
+      ].join(' | ') + ' |'),
       '',
       '| Entity / operation / model size | Timing | Samples | Min (ms) | Max (ms) | Median (ms) | Failures |',
       '| --- | --- | ---: | ---: | ---: | ---: | ---: |',

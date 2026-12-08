@@ -67,7 +67,9 @@ time, persistence acknowledgement, backend request durations, write-request
 count, changed-file count and pass/fail result. Solution open, reload, restart
 and generation are measured too. Markdown summaries show sample count, minimum,
 maximum and median; detailed JSON retains each operation and request. The report
-does not publish P95/P99 values from small samples or enforce timing thresholds.
+includes an executed-operation coverage matrix with per-operation pass/fail
+counts. It does not publish P95/P99 values from small samples or enforce timing
+thresholds.
 
 Checkpoints compare file inventories and SHA-256 hashes, model IDs and locators,
 base references, Python function files, pending saves and backend errors. The

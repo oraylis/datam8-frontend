@@ -128,6 +128,11 @@ async function sources(page, model, report, entity, target, base) {
   await measureRequired(report, operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
     await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'PrimaryKey' }]);
   });
+  await measureRequired(report, operation('assign-mapping-property'), async () => {
+    await assignProperty(page, base.property, base.propertyValue, 'Add mapping property', source.locator('.entity-mapping-table').last());
+  }, () => waitFor(() => read()?.mapping[0]?.properties).toMatchObject([
+    { property: base.property, value: base.propertyValue },
+  ]));
   await measureRequired(report, operation('edit-mapping'), () => choose(page, source.locator('.entity-mapping-table').getByRole('combobox').first(), 'Name'), async () => {
     await waitFor(() => read()?.mapping[0]?.sourceName).toBe('Name');
   });
@@ -347,8 +352,8 @@ async function importLocalCsv(page, fixture, report) {
     await wizard.getByRole('tab', { name: 'Import from Source' }).click();
     await choose(page, wizard.getByRole('combobox'), 'FixtureSource');
     await button(wizard, 'Load Tables').click();
-    await expect(wizard.getByText('customers.csv', { exact: true })).toBeVisible();
-    await wizard.getByRole('checkbox').check();
+    await expect(wizard.getByRole('checkbox')).toHaveCount(1);
+    await wizard.getByRole('checkbox').first().check();
     await button(wizard, 'Next').click();
     await wizard.getByPlaceholder('No folder selected').fill(primary);
     await button(wizard, 'Next').click();

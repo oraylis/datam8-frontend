@@ -96,6 +96,13 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
   const json = file => readJson(fixturePath(fixture, file));
   const readZone = () => json(baseFile).zones[0];
   await measureRequired(report, {
+    operation: 'assign-and-remove-property', entityType: 'Zones', entity: 'Core', files: [baseFile],
+  }, async () => {
+    await assignProperty(page, 'Tier', 'Silver', 'Add property', editor);
+    await waitFor(() => readZone().properties).toMatchObject([{ property: 'Tier', value: 'Silver' }]);
+    await editor.getByLabel('Remove Tier', { exact: true }).click();
+  }, () => waitFor(() => readZone().properties?.length ?? 0).toBe(0));
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Zones', entity: 'Core', files: [baseFile],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleZone'), async () => {
     await waitFor(readZone).toMatchObject({ name: 'LifecycleZone', localFolderName: 'Core' });
@@ -232,9 +239,20 @@ export async function baseLifecycle(page, fixture, report) {
         await waitFor(() => module('LifecycleModule')?.name, file).toBe('LifecycleModule');
         await expect(modules.getByTitle('LifecycleModule', { exact: true })).toBeVisible();
       });
-      await measureRequired(report, change('delete', 'LifecycleModule'), () => modules.getByLabel('Delete LifecycleModule', { exact: true }).click(), async () => {
+      await measureRequired(report, change('assign-property', 'LifecycleModule'), async () => {
+        await assignProperty(page, 'Tier', 'Silver', 'Add property', editor.locator('.data-modules-detail .item-header'));
+      }, () => waitFor(() => module('LifecycleModule')?.properties, file).toMatchObject([
+        { property: 'Tier', value: 'Silver' },
+      ]));
+      await measureRequired(report, change('delete', 'LifecycleModule'), () => modules.getByLabel('Delete LifecycleModule', { exact: true }).click({ force: true }), async () => {
         await waitFor(() => item(renamed)?.dataModules.map(entry => entry.name), file).toEqual(['Module1']);
       });
+      await measureRequired(report, change('assign-property', renamed), async () => {
+        await row(page, display).click();
+        await assignProperty(page, 'Tier', 'Silver', 'Add property', editor.locator('.item-header').first());
+      }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
+        { property: 'Tier', value: 'Silver' },
+      ]));
     }
 
     if (key === 'propertyValues') {

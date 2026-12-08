@@ -47,7 +47,7 @@ async function attributes(page, model, report, entity, base) {
     { property: base.property, value: base.propertyValue },
   ]));
   await measure(operation('change-property'), async () => {
-    await added.getByLabel('Remove ' + base.property, { exact: true }).click();
+    await added.getByLabel('Remove ' + base.property, { exact: true }).click({ force: true });
     await assignProperty(page, base.property, base.propertyValue, 'Add column property', added);
   }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([
     { property: base.property, value: base.propertyValue },
@@ -143,7 +143,10 @@ async function sources(page, model, report, entity, target, base) {
     await waitFor(() => read()?.mapping?.length ?? 0).toBe(0);
     await expect(source.getByTitle('Remove mapping', { exact: true })).toHaveCount(0);
   });
-  await measureRequired(report, operation('delete'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete'), async () => {
+    page.once('dialog', dialog => dialog.accept());
+    await source.getByTitle('Delete source', { exact: true }).click();
+  }, async () => {
     await waitFor(() => model.read(entity).sources).toEqual([]);
   });
   await measureRequired(report, operation('create-external'), async () => {
@@ -163,7 +166,10 @@ async function sources(page, model, report, entity, target, base) {
   }, () => waitFor(read).toMatchObject({
     sourceAlias: 'Synthetic customer extract', metadataLocation: 'fixture/customers.contract.yaml',
   }));
-  await measureRequired(report, operation('delete-external'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete-external'), async () => {
+    page.once('dialog', dialog => dialog.accept());
+    await source.getByTitle('Delete source', { exact: true }).click();
+  }, async () => {
     await waitFor(() => model.read(entity).sources).toEqual([]);
   });
 }

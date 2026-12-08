@@ -114,7 +114,12 @@ async function duplicateNameConflict() {
     await modelNavigation(page);
     await page.getByTitle('Add Entity', { exact: true }).click();
     await dialog.getByPlaceholder('EntityName', { exact: true }).fill(entity.name);
-    await dialog.getByPlaceholder('No folder selected').fill(entity.folder);
+    await button(dialog, 'Browse').click();
+    const folderPicker = dialog.locator('.entity-wizard__target-folder-surface');
+    const [zone, folder] = entity.folder.split('/');
+    await folderPicker.getByRole('button', { name: zone + ' /', exact: true }).click();
+    const targetFolder = folderPicker.getByRole('button', { name: folder, exact: true });
+    await targetFolder.locator('..').getByRole('button', { name: 'Select', exact: true }).click();
     await button(dialog, 'Next').click();
   }, async () => {
     await expect(dialog.getByText('Entity already exists in this location.', { exact: true })).toBeVisible();

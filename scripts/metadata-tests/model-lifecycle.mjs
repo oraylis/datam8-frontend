@@ -4,7 +4,7 @@ import { expect } from '@playwright/test';
 import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
 import {
   assignProperty, button, choose, field, fillAndBlur, folderMenu,
-  attributeRows, findAttributeRow, measureRequired, modelNavigation, selectFolder, selectModel, waitFor,
+  attributeRows, dismissBlockingDialogs, findAttributeRow, measureRequired, modelNavigation, selectFolder, selectModel, waitFor,
 } from './ui.mjs';
 
 async function attributes(page, model, report, entity, base) {
@@ -548,17 +548,6 @@ async function sharedFunction(page, fixture, model, report, entity) {
   });
 }
 
-async function dismissBlockingDialog(page) {
-  const dialogs = page.getByRole('dialog');
-  for (let index = await dialogs.count() - 1; index >= 0; index--) {
-    const dialog = dialogs.nth(index);
-    if (!await dialog.isVisible().catch(() => false)) continue;
-    const cancel = button(dialog, 'Cancel');
-    if (await cancel.count()) await cancel.click();
-    else await page.keyboard.press('Escape');
-  }
-}
-
 export async function modelLifecycle(page, fixture, model, report) {
   const customer = fixture.entities.get('Customer');
   const base = fixture.lifecycleBase;
@@ -618,7 +607,7 @@ export async function modelLifecycle(page, fixture, model, report) {
       } catch (error) {
         report.recordFailure('Model lifecycle ' + label + ': ' + error.message);
         try {
-          await dismissBlockingDialog(page);
+          await dismissBlockingDialogs(page);
         } catch (dismissError) {
           report.recordFailure('Could not close the editor after model lifecycle ' + label + ': ' + dismissError.message);
         }

@@ -46,8 +46,25 @@ export async function choose(page, control, label) {
 }
 
 export async function modelNavigation(page, filter = '') {
-  await page.getByRole('tab', { name: 'Model', exact: true }).click();
+  await dismissBlockingDialogs(page);
+  const modelTab = page.getByRole('tab', { name: 'Model', exact: true });
+  if (!await modelTab.isVisible().catch(() => false)) {
+    const showNavigation = button(page, 'Show navigation');
+    if (await showNavigation.isVisible().catch(() => false)) await showNavigation.click();
+  }
+  await modelTab.click();
   await page.getByRole('textbox', { name: 'Filter model entities' }).fill(filter);
+}
+
+export async function dismissBlockingDialogs(page) {
+  const dialogs = page.locator('[role="dialog"], [role="alertdialog"]');
+  for (let index = await dialogs.count() - 1; index >= 0; index--) {
+    const dialog = dialogs.nth(index);
+    if (!await dialog.isVisible().catch(() => false)) continue;
+    const cancel = button(dialog, 'Cancel');
+    if (await cancel.count()) await cancel.click();
+    else await page.keyboard.press('Escape');
+  }
 }
 
 export async function selectModel(page, name) {

@@ -46,8 +46,13 @@ async function attributes(page, model, report, entity, base) {
   }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([
     { property: base.property, value: base.propertyValue },
   ]));
-  await measure(operation('change-property'), async () => {
+  await measure(operation('remove-property'), async () => {
     await added.getByLabel('Remove ' + base.property, { exact: true }).click({ force: true });
+  }, async () => {
+    await waitFor(() => model.read(entity).attributes[1]?.properties?.length ?? 0).toBe(0);
+    await expect(added.getByLabel('Remove ' + base.property, { exact: true })).toHaveCount(0);
+  });
+  await measure(operation('change-property'), async () => {
     await assignProperty(page, base.property, base.propertyValue, 'Add column property', added);
   }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([
     { property: base.property, value: base.propertyValue },

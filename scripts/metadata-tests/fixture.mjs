@@ -30,6 +30,7 @@ export function createMetadataFixture(temp) {
 
 export function seedMetadataFixture(fixture) {
   const { root, baseRoot, modelRoot, entities, folderIds } = fixture;
+  const csvRoot = path.join(root, 'csv');
   const original = {
     parameters: [],
     sources: [],
@@ -51,24 +52,37 @@ export function seedMetadataFixture(fixture) {
     ['AttributeTypes', 'attributeTypes', [
       { name: 'ID', displayName: 'Identifier', defaultType: 'int' },
       { name: 'Label', displayName: 'Label', defaultType: 'text' },
+      { name: 'Regular', displayName: 'Regular', defaultType: 'text' },
     ]],
     ['DataTypes', 'dataTypes', [
-      { name: 'int', displayName: 'Integer', targets: { test: 'integer' } },
-      { name: 'text', displayName: 'Text', targets: { test: 'text' } },
-      { name: 'LegacyInteger', displayName: 'Legacy Integer', targets: { test: 'integer' } },
+      { name: 'int', displayName: 'Integer', targets: { default: 'integer' } },
+      {
+        name: 'text', displayName: 'Text', targets: { default: 'text' },
+        hasCharLen: true, hasPrecision: true, hasScale: true,
+      },
+      { name: 'string', displayName: 'String', targets: { default: 'string' } },
+      { name: 'decimal', displayName: 'Decimal', targets: { default: 'decimal' }, hasPrecision: true, hasScale: true },
+      { name: 'LegacyInteger', displayName: 'Legacy Integer', targets: { default: 'integer' } },
     ]],
     ['DataSourceTypes', 'dataSourceTypes', [{
-      name: 'FixtureSourceType',
-      dataTypeMapping: [{ sourceType: 'int', targetType: 'int' }],
-      connectionProperties: [{ name: 'host', type: 'string', required: true }],
-      authModes: [{ name: 'default', required: ['host'], optional: [] }],
+      name: 'FixtureSourceType', pluginId: 'builtin:CsvFile',
+      dataTypeMapping: [{ sourceType: 'string', targetType: 'text' }, { sourceType: 'number', targetType: 'decimal' }],
+      connectionProperties: [
+        { name: 'path', type: 'string', required: true },
+        { name: 'protocol', type: 'string', required: false, default: 'file' },
+        { name: 'has_header', type: 'boolean', required: false, default: true },
+      ],
+      authModes: [{ name: 'no_auth', required: ['path', 'protocol'], optional: ['has_header'] }],
     }]],
-    ['DataSources', 'dataSources', [{ name: 'FixtureSource', type: 'FixtureSourceType', extendedProperties: {} }]],
+    ['DataSources', 'dataSources', [{
+      name: 'FixtureSource', type: 'FixtureSourceType',
+      extendedProperties: { path: csvRoot, protocol: 'file', has_header: true, authMode: 'no_auth' },
+    }]],
     ['DataProducts', 'dataProducts', [{
       name: 'Sales', dataModules: [{ name: 'SalesModule' }],
     }]],
     ['Properties', 'properties', [{
-      name: 'Tier', displayName: 'Tier', scopes: [{ type: 'folder' }, { type: 'entity' }],
+      name: 'Tier', displayName: 'Tier', scopes: [{ type: 'folder' }, { type: 'entity' }, { type: 'propertyValues' }],
     }]],
     ['PropertyValues', 'propertyValues', [
       { property: 'Tier', name: 'Silver', displayName: 'Silver' },
@@ -77,6 +91,9 @@ export function seedMetadataFixture(fixture) {
   ]) {
     writeJson(path.join(baseRoot, file + '.json'), { type, [type]: items });
   }
+
+  fs.mkdirSync(csvRoot, { recursive: true });
+  fs.writeFileSync(path.join(csvRoot, 'customers.csv'), 'customer_id,full_name\n1001,Ada Lovelace\n1002,Grace Hopper\n');
 
   for (const [index, folder] of [primary, archive].entries()) {
     const id = 101 + index;
@@ -127,11 +144,16 @@ export function seedMetadataFixture(fixture) {
     });
   }
 
-  const payloads = path.join(root, 'generate/test/__modules/payloads.py');
-  fs.mkdirSync(path.dirname(payloads), { recursive: true });
-  fs.writeFileSync(payloads, [
+  const generatorFixture = path.resolve(import.meta.dirname, '../fixtures/job_solution/Generate/test');
+  const generatorRoot = path.join(root, 'generate');
+  const moduleRoot = path.join(generatorRoot, '__modules');
+  fs.mkdirSync(moduleRoot, { recursive: true });
+  fs.copyFileSync(path.join(generatorFixture, '__modules/payloads.py'), path.join(moduleRoot, 'payloads.py'));
+  fs.copyFileSync(path.join(generatorFixture, 'hello.jinja2'), path.join(generatorRoot, 'hello.jinja2'));
+  fs.writeFileSync(path.join(generatorRoot, 'customer-description.jinja2'), 'Hello {{ data.message }}\n');
+  fs.appendFileSync(path.join(moduleRoot, 'payloads.py'), [
     '',
-    '@register_payload("hello.jinja2", order=2)',
+    '@register_payload("customer-description.jinja2", order=2)',
     'def persisted_customer(model, _cache):',
     '    entity = next(wrapper.entity for wrapper in model.modelEntities.values() if wrapper.entity.name == "Customer")',
     '    return [BasePayload(data={"message": entity.description}, output_path=Path("customer-description.txt"))]',

@@ -36,27 +36,29 @@ entities: Customer, Product, Order and OrderItem.
 
 ## Coverage
 
-| Area | Covered UI operations | Additional verification |
+| Area | UI coverage | Verification and scope |
 | --- | --- | --- |
-| Data Types | Create, update, rename, target mapping add/edit/remove, delete; rename a referenced type | Model attributes keep valid type references |
-| Attribute Types | Create, update, rename, change default type, delete; rename a referenced type | Existing attributes retain their IDs and valid references |
-| Data Sources and Types | Create, update, rename, local mapping add/edit/remove, delete; rename a referenced type | Uses a local connector configuration; no external credentials required |
-| Properties and Values | Create, update, rename, scope add/edit/remove, value attributes add/edit/remove, delete | Rename definitions and values already assigned to model entities |
-| Zones | Rename and move a populated model tree in both directions | Entity IDs, folder locators, functions and files follow the move |
-| Data Products and Modules | Create, update, rename and delete | Existing folder assignments follow the renamed product and module |
-| Model entities | Create, update name/display name/description, clone, move, rename, delete | Duplicate names and persisted IDs are checked |
-| Attributes | Create, rename, assign data and attribute types, assign/change properties, reorder, delete | Retains a real Customer, Product, Order and OrderItem model |
-| Sources and relationships | Internal/external create, edit mappings and aliases, delete | Checks internal IDs and external connector metadata |
-| Transformations and Functions | Add, edit, reorder and delete steps; create, edit and rename Python; shared Function references | Checks Python files, ownership and generated output |
-| Folders | Nested create, update, property inheritance/override, rename and recursive delete | Checks folder IDs, references and relocated entities |
-| Solution | New Solution wizard, settings, parent-relative Base path, absolute Model path, workspace regression | The wizard-created solution remains the active solution throughout the lifecycle |
-| Persistence safety | Multiple edits during an in-flight save; external-file conflict with retained draft; generator save barrier; reload and restart | Conflict keeps the external bytes and editor draft; later load reads the external value |
+| Data Types | Create, edit, rename, flags, target mapping add/edit/remove, delete | Uses configured Generator target names and checks referenced model attributes |
+| Attribute Types | Create, edit, rename, default type, unit, length, precision, scale, relation/property flags, delete | Checks referenced model attributes |
+| Data Source Types | Create, edit, rename, connector link, source type mapping add/edit/remove, delete | Links the built-in local CSV connector; no credentials or external service required |
+| Data Sources | Create, edit, rename, mapping add/edit/remove, property assignment, delete | Uses local CSV data for the Import Wizard; existing source type rename is checked |
+| Properties and Values | Create, edit, rename, scopes add/edit/remove, value attributes add/edit/remove, nested assignments, delete | Checks assignments and their references across supported scopes |
+| Zones and Data Products | Rename and move populated zone both ways; product/module create, edit, rename and delete | Checks folder metadata and model paths after refactors |
+| Model entities | Wizard create/import, edit, clone, rename, individual and multi-select move/delete | New Base entities are assigned to UI-created Model entities; relationship endpoints are created in the UI |
+| Attributes | Create, rename, data/attribute type, property, detail fields, flags, expression, bulk edit, reorder, delete | Row selectors exclude the header and resolve by attribute name |
+| Sources and relationships | Internal/external create, edit, mapping/alias changes, delete | Exercises the local source and linked UI-created entity; checks persisted IDs and mappings |
+| Transformations and Functions | Built-in and Python Function steps; add, edit, reorder, rename, move and delete; shared references | Checks Python files, ownership and generated output |
+| Folders | Nested create, edit, product/module and property assignment, inheritance/override, rename and recursive delete | Checks folder IDs, references and relocated entities |
+| Import Wizard | Load local CSV tables, select, choose folder, rename and import | Reads a fixture CSV through the built-in connector and verifies generated metadata |
+| Generator targets and settings | Add, edit, delete targets; edit external output path; parent-relative Base and absolute Model paths | Generator source path matches the fixture's `generate/__modules` and template layout |
+| Persistence safety | Multiple edits during a held save, external-file conflict, generator save barrier, reload and cold restart | Failed and diagnostic operations are excluded from normal performance samples |
+| JSON editor | N/A in the current UI | Entity and Base editors expose JSON rendering branches but no reachable mode switch; folder JSON mode also has no user-facing toggle |
 
-Import-from-source, connector-backed browsing, advanced connector configuration,
-attribute bulk edit, expressions and multi-selection are not exercised by this
-local fixture. External connectors needing credentials or real infrastructure
-remain outside the Windows gate. The desktop workspace regression continues to
-cover workspace switching and native file selection.
+Connector types that need credentials, a remote database, network access or
+external infrastructure are documented as out of scope for this Windows gate.
+The built-in CSV connector covers connector-backed browsing using only local
+fixture data. The desktop workspace regression continues to cover workspace
+switching and native file selection.
 
 ## Data integrity and reports
 

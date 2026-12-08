@@ -5,9 +5,9 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { expect } from '@playwright/test';
 import { backendPids, launchDesktopWorkspace, pinnedPython, selectSolutionFile } from './desktop-workspace-test-support.mjs';
-import { baseLifecycle } from './metadata-tests/base-lifecycle.mjs';
+import { baseLifecycle, deleteLifecycleBaseItems } from './metadata-tests/base-lifecycle.mjs';
 import { assertPersistedModel, createMetadataFixture, entityFile, fixturePath, readJson, seedMetadataFixture, validateOnDisk } from './metadata-tests/fixture.mjs';
-import { modelLifecycle } from './metadata-tests/model-lifecycle.mjs';
+import { deleteSelectedLifecycleEntities, modelLifecycle } from './metadata-tests/model-lifecycle.mjs';
 import { preserveFailure } from './metadata-tests/measurements.mjs';
 import { interleavedEditorSaves, rapidEdits } from './metadata-tests/rapid-lifecycle.mjs';
 import { externalFileConflict } from './metadata-tests/persistence-safety.mjs';
@@ -163,6 +163,19 @@ async function generate({ withDraft = false } = {}) {
   await button(panel, 'Close generator panel').click();
 }
 
+async function deleteAfterPersistence() {
+  const relatedEntities = fixture.lifecycleEntities.filter(entity => entity.name !== 'ImportedCustomers');
+  if (relatedEntities.length > 1) await deleteSelectedLifecycleEntities(page, fixture, report, relatedEntities);
+  for (const entity of [...fixture.lifecycleEntities].filter(entity => entity.name === 'ImportedCustomers')) {
+    if (!await model.remove(entity)) throw new Error('Entity deletion failed: ' + entity.name);
+  }
+  if (!await deleteLifecycleBaseItems(page, fixture, report)) {
+    throw new Error('Base item deletion failed; remaining items were retained.');
+  }
+  await checkpoint('final-deletions');
+  await validateOnDisk(fixture.solution);
+}
+
 async function close() {
   const pids = await backendPids(app);
   try {
@@ -270,7 +283,9 @@ try {
     await launch();
     await open('reopen');
     await checkpoint('reopened');
-    await validateOnDisk(fixture.solution);
+  });
+  await runPhase('delete-after-persistence', async () => {
+    await deleteAfterPersistence();
   });
   if (app) await close();
 } catch (error) {

@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { entityFile, fixturePath } from './fixture.mjs';
-import { button, choose, fillAndBlur, modelNavigation, selectModel, switchModelTab, waitFor } from './ui.mjs';
+import {
+  attributeRows, button, choose, fillAndBlur, findAttributeRow, measureRequired,
+  modelNavigation, selectModel, switchModelTab, waitFor,
+} from './ui.mjs';
 
 export async function rapidEdits(page, model, report, entities, edits) {
   for (const entity of entities) await selectModel(page, entity.name);
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rapid-edit-batch',
     entityType: 'Model',
     entity: entities.map(entity => entity.name).join(', '),
@@ -49,7 +52,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   };
   await page.route('**/model/save', route);
   try {
-    await report.measure({
+    await measureRequired(report, {
       ...model.descriptor('queued-save-while-in-flight', entity), diagnostic: true,
     }, async () => {
       try {
@@ -58,7 +61,8 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
         expect(model.read(entity).description).toBe(entity.description);
         await page.getByPlaceholder('Display name', { exact: true }).fill(displayName);
         await fillAndBlur(description, finalDescription);
-        await expect(page.locator('.worktab--active .worktab__dot')).toBeVisible();
+        await expect(page.getByPlaceholder('Display name', { exact: true })).toHaveValue(displayName);
+        await expect(description).toHaveValue(finalDescription);
       } finally {
         control.resolve();
       }
@@ -76,13 +80,16 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
 
   const original = model.read(entity).attributes.map(attribute => attribute.name);
   await button(page, 'Attributes').click();
-  const rows = page.locator('.entity-attributes-table .value-row');
-  await report.measure(model.descriptor('rapid-attributes', entity), async () => {
-    for (const [offset, name] of ['FastFirst', 'FastSecond'].entries()) {
+  const rows = attributeRows(page);
+  await measureRequired(report, model.descriptor('rapid-attributes', entity), async () => {
+    for (const name of ['FastFirst', 'FastSecond']) {
       await button(page, 'Add Attribute').click();
-      await fillAndBlur(rows.nth(original.length + offset).locator('.table-row input').first(), name);
+      const added = rows.last();
+      await expect(added.locator('.table-row input').first()).toHaveValue('new_column');
+      await fillAndBlur(added.locator('.table-row input').first(), name);
     }
-    await rows.last().getByTitle('Click to select or drag to reorder').dragTo(rows.first(), { targetPosition: { x: 20, y: 3 } });
+    await (await findAttributeRow(rows, 'FastSecond')).getByTitle('Click to select or drag to reorder')
+      .dragTo(await findAttributeRow(rows, original[0]), { targetPosition: { x: 20, y: 3 } });
   }, async () => {
     await waitFor(() => model.read(entity).attributes.map(attribute => attribute.name))
       .toEqual(['FastSecond', ...original, 'FastFirst']);
@@ -90,7 +97,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
 
   await selectModel(page, entity.name);
   const last = 'Persisted across the Base and Model editors';
-  const saved = await report.measure(model.descriptor('switch-base-with-draft', entity), async () => {
+  const saved = await measureRequired(report, model.descriptor('switch-base-with-draft', entity), async () => {
     await description.fill(last);
     await page.getByRole('tab', { name: 'Base', exact: true }).click();
     await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
@@ -116,7 +123,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const step = steps.last();
   const stepName = step.locator('input').first();
   const code = step.locator('textarea');
-  await report.measure({
+  await measureRequired(report, {
     ...model.descriptor('prepare-function', customer, [entityFile(customer), functionFile]),
     entityType: 'Function',
   }, async () => {
@@ -125,7 +132,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await choose(page, step.getByRole('combobox'), 'function');
   }, () => waitFor(() => fs.existsSync(fixturePath(fixture, functionFile))).toBe(true));
 
-  await report.measure({
+  await measureRequired(report, {
     ...model.descriptor('edit-code-and-rename-function', customer, [entityFile(customer), functionFile, renamedFunction]),
     entityType: 'Function',
   }, async () => {
@@ -137,7 +144,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     expect(fs.existsSync(fixturePath(fixture, functionFile))).toBe(false);
   });
 
-  await report.measure({
+  await measureRequired(report, {
     ...model.descriptor('rename-entity-with-function-draft', customer,
       [entityFile(customer), entityFile(renamedEntity), renamedFunction]),
     entityType: 'Function',

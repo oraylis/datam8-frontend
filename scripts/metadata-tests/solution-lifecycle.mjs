@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { readJson } from './fixture.mjs';
-import { button, waitFor } from './ui.mjs';
+import { button, measureRequired, waitFor } from './ui.mjs';
 
 export function desktopMenu(app, menuLabel, itemLabel) {
   return app.evaluate(({ Menu }, { menuLabel, itemLabel }) => {
@@ -19,7 +19,7 @@ export async function solutionLifecycle(app, page, fixture, report) {
   const descriptor = fixture.solution;
   const currentTitle = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
   const wizard = page.getByRole('dialog', { name: 'Create New Solution' });
-  await report.measure({ operation: 'new-solution', entityType: 'Solution', entity: name, diagnostic: true }, async () => {
+  await measureRequired(report, { operation: 'new-solution', entityType: 'Solution', entity: name, diagnostic: true }, async () => {
     await page.getByTitle('New', { exact: true }).click();
     await wizard.getByLabel('Solution name').fill(name);
     await wizard.getByLabel('Solution directory').fill(directory);
@@ -41,7 +41,7 @@ export async function solutionLifecycle(app, page, fixture, report) {
   });
 
   const dialog = page.getByRole('dialog', { name: 'Solution settings' });
-  await report.measure({
+  await measureRequired(report, {
     operation: 'edit-settings', entityType: 'Solution', entity: 'Generator target paths',
     files: [path.basename(fixture.solution)],
   }, async () => {
@@ -51,13 +51,41 @@ export async function solutionLifecycle(app, page, fixture, report) {
     const target = dialog.getByRole('article', { name: 'default', exact: true });
     await expect(target.getByLabel('Output path')).toHaveValue(path.relative(directory, fixture.externalOutput));
     await target.getByLabel('Output path').fill(fixture.externalOutput);
+    await button(dialog, 'Add target').click();
+    const secondary = dialog.locator('.solution-target-card').last();
+    await secondary.getByLabel('Name').fill('secondary');
+    await secondary.getByLabel('Source path').fill('generate');
+    await secondary.getByLabel('Output path').fill('Output/secondary');
     await button(dialog, 'Save settings').click();
   }, async () => {
     await expect(dialog).toBeHidden({ timeout: 30_000 });
-    await waitFor(() => readJson(fixture.solution).generatorTargets.find(target => target.name === 'default')?.outputPath)
-      .toBe(fixture.externalOutput);
+    await waitFor(() => readJson(fixture.solution).generatorTargets).toMatchObject([
+      { name: 'default', outputPath: fixture.externalOutput },
+      { name: 'secondary', sourcePath: 'generate', outputPath: 'Output/secondary' },
+    ]);
     await desktopMenu(app, 'Edit', 'Solution settings…');
     await expect(dialog.getByRole('article', { name: 'default', exact: true }).getByLabel('Output path')).toHaveValue(fixture.externalOutput);
     await button(dialog, 'Cancel').click();
+  });
+
+  await measureRequired(report, {
+    operation: 'add-edit-delete-generator-target', entityType: 'Solution', entity: 'LifecycleTarget',
+    files: [path.basename(fixture.solution)],
+  }, async () => {
+    await desktopMenu(app, 'Edit', 'Solution settings…');
+    await button(dialog, 'Add target').click();
+    const target = dialog.locator('.solution-target-card').last();
+    await target.getByLabel('Name').fill('LifecycleTarget');
+    await target.getByLabel('Source path').fill('generate');
+    await target.getByLabel('Output path').fill('Output/lifecycle-target');
+    await button(dialog, 'Save settings').click();
+    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    await waitFor(() => readJson(fixture.solution).generatorTargets.some(target => target.name === 'LifecycleTarget')).toBe(true);
+    await desktopMenu(app, 'Edit', 'Solution settings…');
+    await dialog.getByRole('article', { name: 'LifecycleTarget', exact: true }).getByLabel('Remove target LifecycleTarget').click();
+    await button(dialog, 'Save settings').click();
+  }, async () => {
+    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    await waitFor(() => readJson(fixture.solution).generatorTargets.some(target => target.name === 'LifecycleTarget')).toBe(false);
   });
 }

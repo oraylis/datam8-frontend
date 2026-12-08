@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
-import { button, choose, field, fillAndBlur, waitFor } from './ui.mjs';
+import { assignProperty, button, choose, field, fillAndBlur, measureRequired, waitFor } from './ui.mjs';
 
 const collections = [
   ['Data Types', 'dataTypes', 'DataType1'],
@@ -33,38 +33,60 @@ async function mappingLifecycle(page, report, editor, descriptor, item, name, ke
   const card = editor.locator('.dm8-framed-card').filter({ hasText: targets ? 'Target Mappings' : 'Data Type Mapping' });
   const added = card.locator('.table-row').last();
   const expected = () => targets
-    ? item(name)?.targets?.secondary
+    ? Object.values(item(name)?.targets || {})
     : item(name)?.dataTypeMapping?.find(entry => entry.sourceType === 'fixture_text')?.targetType;
-  await report.measure(descriptor('add-mapping', name), async () => {
-    await button(card, 'Add Mapping').click();
-    await added.getByRole('textbox').first().fill(targets ? 'varchar' : 'fixture_text');
-    if (targets) {
-      await added.getByRole('textbox').first().press('Tab');
-    } else {
+  if (targets) {
+    await measureRequired(report, descriptor('edit-flags', name), async () => {
+      for (const label of ['Has Character Length', 'Has Precision', 'Has Scale']) {
+        const checkbox = editor.getByRole('checkbox', { name: label, exact: true });
+        if (!(await checkbox.isChecked())) await checkbox.check();
+      }
+    }, () => waitFor(() => item(name)).toMatchObject({
+      hasCharLen: true, hasPrecision: true, hasScale: true,
+    }));
+  }
+  if (targets) {
+    await measureRequired(report, descriptor('edit-mapping', name), () => fillAndBlur(added.getByRole('textbox').first(), 'varchar'),
+      () => waitFor(expected).toContain('varchar'));
+    await measureRequired(report, descriptor('remove-mapping', name), () => added.getByTitle('Remove mapping', { exact: true }).click(),
+      () => waitFor(expected).not.toContain('varchar'));
+    await measureRequired(report, descriptor('add-mapping', name), async () => {
+      await button(card, 'Add Mapping').click();
+      await fillAndBlur(card.locator('.table-row').last().getByRole('textbox').first(), 'varchar');
+    }, () => waitFor(expected).toContain('varchar'));
+    await measureRequired(report, descriptor('edit-mapping', name), () => fillAndBlur(card.locator('.table-row').last().getByRole('textbox').first(), 'nvarchar'),
+      () => waitFor(expected).toContain('nvarchar'));
+    await measureRequired(report, descriptor('remove-mapping', name), () => card.locator('.table-row').last().getByTitle('Remove mapping', { exact: true }).click(),
+      () => waitFor(expected).not.toContain('nvarchar'));
+  } else {
+    await measureRequired(report, descriptor('add-mapping', name), async () => {
+      await button(card, 'Add Mapping').click();
+      await added.getByRole('textbox').first().fill('fixture_text');
       await choose(page, added.getByRole('combobox'), 'text');
-    }
-  }, () => waitFor(expected).toBe(targets ? 'varchar' : 'text'));
-  await report.measure(descriptor('edit-mapping', name), async () => {
-    if (targets) {
-      await fillAndBlur(added.getByRole('textbox').first(), 'nvarchar');
-    } else {
-      await choose(page, added.getByRole('combobox'), 'int');
-    }
-  }, () => waitFor(expected).toBe(targets ? 'nvarchar' : 'int'));
-  await report.measure(descriptor('remove-mapping', name), () => added.getByTitle(targets ? 'Remove mapping' : 'Remove', { exact: true }).click(),
-    () => waitFor(expected).toBeUndefined());
+    }, () => waitFor(expected).toBe('text'));
+    await measureRequired(report, descriptor('edit-mapping', name), () => choose(page, added.getByRole('combobox'), 'int'),
+      () => waitFor(expected).toBe('int'));
+    await measureRequired(report, descriptor('remove-mapping', name), () => added.getByTitle('Remove', { exact: true }).click(),
+      () => waitFor(expected).toBeUndefined());
+  }
 }
 
 async function scopeLifecycle(page, report, editor, descriptor, item, name) {
   const card = editor.locator('.dm8-framed-card').filter({ hasText: 'Scopes' });
-  await report.measure(descriptor('add-scope', name), async () => {
+  await measureRequired(report, descriptor('add-scope', name), async () => {
     await button(card, 'Add Scope').click();
     await choose(page, card.getByRole('combobox'), 'entity');
   }, () => waitFor(() => item(name)?.scopes?.[0]?.type).toBe('entity'));
-  await report.measure(descriptor('edit-scope', name), () => choose(page, card.getByRole('combobox'), 'folder'),
+  await measureRequired(report, descriptor('edit-scope', name), () => choose(page, card.getByRole('combobox'), 'folder'),
     () => waitFor(() => item(name)?.scopes?.[0]?.type).toBe('folder'));
-  await report.measure(descriptor('remove-scope', name), () => card.getByTitle('Remove', { exact: true }).click(),
+  await measureRequired(report, descriptor('remove-scope', name), () => card.getByTitle('Remove', { exact: true }).click(),
     () => waitFor(() => item(name)?.scopes?.length ?? 0).toBe(0));
+  await measureRequired(report, descriptor('configure-entity-and-folder-scopes', name), async () => {
+    await button(card, 'Add Scope').click();
+    await choose(page, card.getByRole('combobox').nth(0), 'entity');
+    await button(card, 'Add Scope').click();
+    await choose(page, card.getByRole('combobox').nth(1), 'folder');
+  }, () => waitFor(() => item(name)?.scopes?.map(scope => scope.type)).toEqual(['entity', 'folder']));
 }
 
 async function refactorPopulatedZone(page, fixture, report, editor) {
@@ -73,7 +95,7 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
   const baseFile = fileFor('Zones');
   const json = file => readJson(fixturePath(fixture, file));
   const readZone = () => json(baseFile).zones[0];
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Zones', entity: 'Core', files: [baseFile],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleZone'), async () => {
     await waitFor(readZone).toMatchObject({ name: 'LifecycleZone', localFolderName: 'Core' });
@@ -87,10 +109,11 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
     const fromFiles = [
       ...entities.map(entityFile),
       ...folders.map(([folder]) => 'Model/' + folder + '/.properties.json'),
+      'Model/' + from + '/.properties.json',
       'Model/' + from + '/Primary/shared.py',
     ];
     const toFiles = fromFiles.map(file => file.replace('Model/' + from + '/', 'Model/' + to + '/'));
-    await report.measure({
+    await measureRequired(report, {
       operation: 'move-populated-zone', entityType: 'Zones', entity: 'LifecycleZone',
       details: { from, to }, files: [baseFile, ...fromFiles, ...toFiles],
     }, () => fillAndBlur(field(editor, 'Local Folder Name'), to), async () => {
@@ -113,7 +136,19 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
 
 export async function baseLifecycle(page, fixture, report) {
   const editor = page.locator('.base-editor');
+  fixture.lifecycleBase = {};
+  fixture.lifecycleBase.dataModule = 'Module1';
+  const retainedBaseEntities = new Map([
+    ['dataTypes', ['dataType', 'LifecycleDataTypes']],
+    ['attributeTypes', ['attributeType', 'LifecycleAttributeTypes']],
+    ['dataSources', ['dataSource', 'LifecycleDataSources']],
+    ['properties', ['property', 'LifecycleProperties']],
+    ['propertyValues', ['propertyValue', 'LifecyclePropertyValues']],
+    ['dataProducts', ['dataProduct', 'LifecycleDataProducts']],
+  ]);
+  fixture.lifecycleBaseItems = [];
   for (const [label, key, initial] of collections) {
+    try {
     await openBase(page, label);
     const file = fileFor(label);
     const item = name => readJson(fixturePath(fixture, file))[key].find(entry => entry.name === name);
@@ -121,21 +156,21 @@ export async function baseLifecycle(page, fixture, report) {
     const display = 'Lifecycle ' + label;
     const renamed = 'Lifecycle' + label.replaceAll(' ', '');
 
-    await report.measure(descriptor('create', initial), () => button(page.locator('.base-list__header'), 'Add').click(), async () => {
+    await measureRequired(report, descriptor('create', initial), () => button(page.locator('.base-list__header'), 'Add').click(), async () => {
       await waitFor(() => item(initial)?.name, file).toBe(initial);
       await expect(row(page, initial)).toBeVisible();
     });
     const nameField = field(editor, key === 'propertyValues' ? 'Value Name *' : 'Name *');
     const displayField = field(editor, ['attributeTypes', 'zones', 'properties'].includes(key) ? 'Display Name *' : 'Display Name');
 
-    await report.measure(descriptor('update', initial), async () => {
+    await measureRequired(report, descriptor('update', initial), async () => {
       await row(page, initial).click();
       await fillAndBlur(displayField, display);
     }, async () => {
       await waitFor(() => item(initial)?.displayName, file).toBe(display);
       await expect(row(page, display)).toBeVisible();
     });
-    await report.measure(descriptor('rename', initial), () => fillAndBlur(nameField, renamed), async () => {
+    await measureRequired(report, descriptor('rename', initial), () => fillAndBlur(nameField, renamed), async () => {
       await waitFor(() => item(renamed)?.name, file).toBe(renamed);
       await waitFor(() => item(initial)?.name, file).toBeUndefined();
       await expect(nameField).toHaveValue(renamed);
@@ -144,6 +179,41 @@ export async function baseLifecycle(page, fixture, report) {
     if (['dataTypes', 'dataSourceTypes', 'dataSources'].includes(key)) {
       await mappingLifecycle(page, report, editor, descriptor, item, renamed, key);
     }
+    if (key === 'dataSourceTypes') {
+      await measureRequired(report, descriptor('link-local-csv-connector', renamed), async () => {
+        await row(page, display).click();
+        await button(editor, 'Link Connector').click();
+        const dialog = page.getByRole('dialog', { name: 'Link Connector' });
+        const connector = dialog.locator('.codex-popup-section').filter({ hasText: 'builtin:CsvFile' });
+        await button(connector, 'Link').click();
+      }, async () => {
+        await waitFor(() => item(renamed)?.pluginId, file).toBe('builtin:CsvFile');
+        await expect(editor.getByText('Local CSV File (builtin)', { exact: true })).toBeVisible();
+      });
+    }
+    if (key === 'dataSources') {
+      await measureRequired(report, descriptor('assign-property', renamed), async () => {
+        await row(page, display).click();
+        await assignProperty(page, 'LifecycleProperties', 'LifecyclePropertyValues', 'Add property', editor);
+      }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
+        { property: 'LifecycleProperties', value: 'LifecyclePropertyValues' },
+      ]));
+    }
+    if (key === 'attributeTypes') {
+      await measureRequired(report, descriptor('edit-configuration', renamed), async () => {
+        await row(page, display).click();
+        await choose(page, editor.getByRole('combobox').nth(0), 'text');
+        await choose(page, editor.getByRole('combobox').nth(1), 'Physical');
+        await field(editor, 'Default Length').fill('64');
+        await field(editor, 'Default Precision').fill('12');
+        await field(editor, 'Default Scale').fill('3');
+        await editor.getByRole('checkbox', { name: 'Can Be in Relation' }).check();
+        await editor.getByRole('checkbox', { name: 'Is Default Property' }).check();
+      }, () => waitFor(() => item(renamed)).toMatchObject({
+        defaultType: 'text', hasUnit: 'Physical', defaultLength: 64,
+        defaultPrecision: 12, defaultScale: 3, canBeInRelation: true, isDefaultProperty: true,
+      }));
+    }
     if (key === 'properties') await scopeLifecycle(page, report, editor, descriptor, item, renamed);
 
     if (key === 'dataProducts') {
@@ -151,49 +221,67 @@ export async function baseLifecycle(page, fixture, report) {
       const moduleEditor = editor.locator('.data-modules-grid').locator('.form-grid');
       const module = name => item(renamed)?.dataModules.find(entry => entry.name === name);
       const change = (operation, name) => ({ operation, entityType: 'Data Modules', entity: name, files: [file] });
-      await report.measure(change('create', 'Module2'), () => button(editor, 'Add Module').click(), async () => {
+      await measureRequired(report, change('create', 'Module2'), () => button(editor, 'Add Module').click(), async () => {
         await waitFor(() => module('Module2')?.name, file).toBe('Module2');
         await expect(modules.getByTitle('Module2', { exact: true })).toBeVisible();
       });
-      await report.measure(change('update', 'Module2'), () => fillAndBlur(field(moduleEditor, 'Display Name'), 'Lifecycle module'), async () => {
+      await measureRequired(report, change('update', 'Module2'), () => fillAndBlur(field(moduleEditor, 'Display Name'), 'Lifecycle module'), async () => {
         await waitFor(() => module('Module2')?.displayName, file).toBe('Lifecycle module');
       });
-      await report.measure(change('rename', 'Module2'), () => fillAndBlur(field(moduleEditor, 'Name *'), 'LifecycleModule'), async () => {
+      await measureRequired(report, change('rename', 'Module2'), () => fillAndBlur(field(moduleEditor, 'Name *'), 'LifecycleModule'), async () => {
         await waitFor(() => module('LifecycleModule')?.name, file).toBe('LifecycleModule');
         await expect(modules.getByTitle('LifecycleModule', { exact: true })).toBeVisible();
       });
-      await report.measure(change('delete', 'LifecycleModule'), () => modules.getByLabel('Delete LifecycleModule', { exact: true }).click(), async () => {
+      await measureRequired(report, change('delete', 'LifecycleModule'), () => modules.getByLabel('Delete LifecycleModule', { exact: true }).click(), async () => {
         await waitFor(() => item(renamed)?.dataModules.map(entry => entry.name), file).toEqual(['Module1']);
       });
     }
 
     if (key === 'propertyValues') {
+      await measureRequired(report, descriptor('assign-property', renamed), async () => {
+        await row(page, display).click();
+        await choose(page, editor.getByRole('combobox'), 'LifecycleProperties');
+      }, () => waitFor(() => item(renamed)?.property, file).toBe('LifecycleProperties'));
+      await measureRequired(report, descriptor('assign-sub-property', renamed), async () => {
+        await assignProperty(page, 'Tier', 'Silver', 'Add sub property', editor);
+      }, () => waitFor(() => item(renamed)?.properties, file).toMatchObject([
+        { property: 'Tier', value: 'Silver' },
+      ]));
       const attributes = editor.locator('.dm8-framed-card').filter({ hasText: 'Attributes' });
-      await report.measure(descriptor('add-value-attribute', renamed), () => button(attributes, 'Add Attribute').click(), async () => {
+      await measureRequired(report, descriptor('add-value-attribute', renamed), () => button(attributes, 'Add Attribute').click(), async () => {
         await waitFor(() => item(renamed)?.attr_1, file).toBe('');
       });
-      await report.measure(descriptor('edit-value-attribute', renamed), () => fillAndBlur(attributes.getByRole('textbox').nth(1), 'fixture'), async () => {
+      await measureRequired(report, descriptor('edit-value-attribute', renamed), () => fillAndBlur(attributes.getByRole('textbox').nth(1), 'fixture'), async () => {
         await waitFor(() => item(renamed)?.attr_1, file).toBe('fixture');
       });
-      await report.measure(descriptor('remove-value-attribute', renamed), () => attributes.getByTitle('Remove', { exact: true }).click(), async () => {
+      await measureRequired(report, descriptor('remove-value-attribute', renamed), () => attributes.getByTitle('Remove', { exact: true }).click({ force: true }), async () => {
         await waitFor(() => item(renamed)?.attr_1, file).toBeUndefined();
         await expect(attributes.getByRole('textbox')).toHaveCount(0);
       });
     }
 
-    await report.measure(descriptor('delete', renamed), async () => {
-      await row(page, display).hover();
-      await page.getByLabel('Delete ' + display, { exact: true }).click();
-    }, async () => {
-      await waitFor(() => item(renamed)?.name, file).toBeUndefined();
-      await expect(row(page, display)).toHaveCount(0);
-    });
+    const retained = retainedBaseEntities.get(key);
+    if (retained) {
+      fixture.lifecycleBase[retained[0]] = renamed;
+      fixture.lifecycleBaseItems.push({ label, name: renamed, display });
+    } else {
+      await measureRequired(report, descriptor('delete', renamed), async () => {
+        await row(page, display).hover();
+        await page.getByLabel('Delete ' + display, { exact: true }).click({ force: true });
+      }, async () => {
+        await waitFor(() => item(renamed)?.name, file).toBeUndefined();
+        await expect(row(page, display)).toHaveCount(0);
+      });
+    }
+    } catch (error) {
+      report.recordFailure('Base lifecycle ' + label + ': ' + error.message);
+    }
   }
 
   await openBase(page, 'Attribute Types');
   await row(page, 'Identifier').click();
   const affected = [...fixture.entities.values()].map(entityFile);
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Attribute Types', entity: 'ID',
     files: [fileFor('Attribute Types'), ...affected],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleIdentifier'), async () => {
@@ -204,7 +292,7 @@ export async function baseLifecycle(page, fixture, report) {
 
   await openBase(page, 'Data Source Types');
   await row(page, 'FixtureSourceType').click();
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Data Source Types', entity: 'FixtureSourceType',
     files: [fileFor('Data Source Types'), fileFor('Data Sources')],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleSourceType'), async () => {
@@ -215,7 +303,7 @@ export async function baseLifecycle(page, fixture, report) {
   await openBase(page, 'Data Types');
   await row(page, 'Legacy Integer').click();
   const typed = entityFile(fixture.entities.get('Product'));
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Data Types', entity: 'LegacyInteger',
     files: [fileFor('Data Types'), typed],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleInteger'), async () => {
@@ -228,7 +316,7 @@ export async function baseLifecycle(page, fixture, report) {
   await openBase(page, 'Properties');
   await row(page, 'Tier').click();
   for (const [oldName, newName] of [['Tier', 'Classification'], ['Classification', 'Tier']]) {
-    await report.measure({
+    await measureRequired(report, {
       operation: 'rename-referenced', entityType: 'Properties', entity: oldName,
       files: [fileFor('Properties'), fileFor('Property Values'), referenceFile],
     }, () => fillAndBlur(field(editor, 'Name *'), newName), async () => {
@@ -241,7 +329,7 @@ export async function baseLifecycle(page, fixture, report) {
 
   await openBase(page, 'Property Values');
   await row(page, 'Silver').click();
-  await report.measure({
+  await measureRequired(report, {
     operation: 'rename-referenced', entityType: 'Property Values', entity: 'Silver',
     files: [fileFor('Property Values'), referenceFile],
   }, () => fillAndBlur(field(editor, 'Value Name *'), 'Standard'), async () => {
@@ -260,7 +348,7 @@ export async function baseLifecycle(page, fixture, report) {
     const module = entityType === 'Data Modules';
     if (module) await page.getByRole('table', { name: 'Data modules' }).getByTitle(previous, { exact: true }).click();
     const scope = module ? editor.locator('.data-modules-grid .form-grid') : editor;
-    await report.measure({
+    await measureRequired(report, {
       operation: 'rename-referenced', entityType, entity: previous,
       files: [fileFor('Data Products'), ...folders],
     }, () => fillAndBlur(field(scope, label), next), async () => {
@@ -272,11 +360,37 @@ export async function baseLifecycle(page, fixture, report) {
 
   await openBase(page, 'Attribute Types');
   await row(page, 'Identifier').click();
-  await report.measure({
+  await measureRequired(report, {
     operation: 'change-reference', entityType: 'Attribute Types', entity: 'LifecycleIdentifier',
     files: [fileFor('Attribute Types')],
   }, () => choose(page, editor.getByRole('combobox').first(), 'text'), async () => {
     await waitFor(() => readJson(fixturePath(fixture, fileFor('Attribute Types'))).attributeTypes[0]?.defaultType).toBe('text');
   });
   await refactorPopulatedZone(page, fixture, report, editor);
+}
+
+export async function deleteLifecycleBaseItems(page, fixture, report) {
+  const editor = page.locator('.base-editor');
+  const deleteOrder = ['Data Products', 'Data Sources', 'Property Values', 'Properties', 'Attribute Types', 'Data Types'];
+  const retained = new Map(fixture.lifecycleBaseItems.map(item => [item.label, item]));
+  for (const label of deleteOrder) {
+    const { name, display } = retained.get(label);
+    if (!name) continue;
+    await openBase(page, label);
+    const file = fileFor(label);
+    const key = label.replaceAll(' ', '').replace(/^./, char => char.toLowerCase());
+    const item = () => readJson(fixturePath(fixture, file))[key]?.find(entry => entry.name === name);
+    const saved = await measureRequired(report, {
+      operation: 'delete-after-generation-and-reload', entityType: label, entity: name, files: [file],
+    }, async () => {
+      await row(page, display).hover();
+      await page.getByLabel('Delete ' + display, { exact: true }).click();
+    }, async () => {
+      await waitFor(() => item()?.name, file).toBeUndefined();
+      await expect(row(page, display)).toHaveCount(0);
+    });
+    if (!saved) return false;
+  }
+  await openBase(page, 'Data Products');
+  return true;
 }

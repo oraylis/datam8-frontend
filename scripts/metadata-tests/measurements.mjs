@@ -26,7 +26,7 @@ export const isPersistenceRequest = request => isSave(request) || (
 );
 
 export function operationTiming(row) {
-  const { requests, started, uiEnded, mutationAt, persistenceConfirmedAt, ...fields } = row;
+  const { requests, started, uiEnded, mutationAt, persistenceConfirmedAt, persistenceObservedAt, ...fields } = row;
   const lastChange = mutationAt ?? started;
   const api = requests.map(({ operation, started: requestStart, ended, ...item }) => ({
     ...item, endpoint: endpoint(item.path), startMs: round(requestStart - started),
@@ -36,7 +36,7 @@ export function operationTiming(row) {
   const saves = requests.filter(isSave);
   const firstWrite = writes.find(request => request.started >= lastChange);
   const finalPersist = requests.filter(isPersistenceRequest).at(-1);
-  const ended = persistenceConfirmedAt ?? finalPersist?.ended;
+  const ended = persistenceConfirmedAt ?? finalPersist?.ended ?? persistenceObservedAt;
   return {
     ...fields,
     interactionMs: round((uiEnded ?? lastChange) - started),

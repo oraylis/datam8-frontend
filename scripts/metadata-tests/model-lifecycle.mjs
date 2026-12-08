@@ -4,60 +4,112 @@ import { expect } from '@playwright/test';
 import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
 import {
   assignProperty, button, choose, field, fillAndBlur, folderMenu,
-  modelNavigation, selectFolder, selectModel, waitFor,
+  attributeRows, findAttributeRow, measureRequired, modelNavigation, selectFolder, selectModel, waitFor,
 } from './ui.mjs';
 
-async function attributes(page, model, report, entity) {
+async function attributes(page, model, report, entity, base) {
   const operation = name => ({ ...model.descriptor(name, entity), entityType: 'Attribute' });
+  const measure = async (...args) => {
+    const saved = await measureRequired(report, ...args);
+    if (!saved) throw new Error('Skipping dependent attribute operations after a failed save.');
+  };
   await button(page, 'Attributes').click();
-  const rows = page.locator('.entity-attributes-table .value-row');
-  const added = rows.nth(1);
+  const rows = attributeRows(page);
+  const added = rows.last();
   const addedName = added.locator('.table-row input').first();
   const names = () => model.read(entity).attributes.map(attribute => attribute.name);
 
-  await report.measure(operation('create'), () => button(page, 'Add Attribute').click(), async () => {
+  await measure(operation('create'), () => button(page, 'Add Attribute').click(), async () => {
     await expect(addedName).toHaveValue('new_column');
     await waitFor(names).toEqual(['PrimaryKey', 'new_column']);
   });
-  await report.measure(operation('rename'), () => fillAndBlur(addedName, 'CustomerCode'), async () => {
+  await measure(operation('rename'), () => fillAndBlur(addedName, 'CustomerCode'), async () => {
     await expect(addedName).toHaveValue('CustomerCode');
     await waitFor(names).toEqual(['PrimaryKey', 'CustomerCode']);
   });
-  await report.measure(operation('assign-data-type'), () => choose(page, added.getByRole('combobox').first(), 'text'), async () => {
-    await waitFor(() => model.read(entity).attributes[1]?.dataType?.type).toBe('text');
+  await measure(operation('assign-data-type'), () => choose(page, added.getByRole('combobox').first(), base.dataType), async () => {
+    await waitFor(() => model.read(entity).attributes[1]?.dataType?.type).toBe(base.dataType);
   });
-  await report.measure(operation('assign-attribute-type'), async () => {
+  await measure(operation('assign-attribute-type'), async () => {
     await added.getByTitle('Open details', { exact: true }).click();
     const control = added.getByText('Attribute Type', { exact: true }).locator('..').getByRole('combobox');
-    await choose(page, control, 'Label');
+    await choose(page, control, base.attributeType);
     await added.getByTitle('Open details', { exact: true }).click();
   }, async () => {
-    await waitFor(() => model.read(entity).attributes[1]?.attributeType).toBe('Label');
+    await waitFor(() => model.read(entity).attributes[1]?.attributeType).toBe(base.attributeType);
   });
-  await report.measure(operation('assign-property'), async () => {
-    await assignProperty(page, 'Tier', 'Gold', 'Add column property', added);
-  }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([{ property: 'Tier', value: 'Gold' }]));
-  await report.measure(operation('change-property'), async () => {
-    await added.getByLabel('Remove Tier', { exact: true }).click();
-    await assignProperty(page, 'Tier', 'Standard', 'Add column property', added);
-  }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([{ property: 'Tier', value: 'Standard' }]));
-  await report.measure(operation('reorder'), () => added.getByTitle('Click to select or drag to reorder')
-    .dragTo(rows.first(), { targetPosition: { x: 20, y: 3 } }), async () => {
+  await measure(operation('assign-property'), async () => {
+    await assignProperty(page, base.property, base.propertyValue, 'Add column property', added);
+  }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([
+    { property: base.property, value: base.propertyValue },
+  ]));
+  await measure(operation('change-property'), async () => {
+    await added.getByLabel('Remove ' + base.property, { exact: true }).click();
+    await assignProperty(page, base.property, base.propertyValue, 'Add column property', added);
+  }, () => waitFor(() => model.read(entity).attributes[1]?.properties).toMatchObject([
+    { property: base.property, value: base.propertyValue },
+  ]));
+  await measure(operation('edit-detail-fields'), async () => {
+    await added.getByTitle('Open details', { exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Attribute Details' });
+    await dialog.getByLabel('Display Name').fill('Customer Code');
+    await dialog.getByLabel('Unit').fill('identifier');
+    await dialog.getByLabel('Description').fill('Customer business identifier');
+    await choose(page, dialog.getByRole('combobox').nth(1), 'python');
+    await dialog.getByLabel('Expression').fill('normalize_customer_code(CustomerCode)');
+    await dialog.getByLabel('Length').fill('64');
+    await dialog.getByLabel('Precision').fill('12');
+    await dialog.getByLabel('Scale').fill('3');
+    await button(dialog, 'Save').click();
+  }, async () => {
+    await waitFor(() => model.read(entity).attributes.find(attribute => attribute.name === 'CustomerCode')).toMatchObject({
+      displayName: 'Customer Code', unit: 'identifier', description: 'Customer business identifier',
+      expressionLanguage: 'python', expression: 'normalize_customer_code(CustomerCode)',
+      dataType: { charLen: 64, precision: 12, scale: 3 },
+    });
+  });
+  await measure(operation('edit-flags-history'), async () => {
+    await (await findAttributeRow(rows, 'CustomerCode')).locator('.boolean-cell').nth(0).getByRole('checkbox').uncheck();
+    await (await findAttributeRow(rows, 'CustomerCode')).locator('.boolean-cell').nth(1).getByRole('checkbox').check();
+    await choose(page, (await findAttributeRow(rows, 'CustomerCode')).getByRole('combobox').nth(1), 'SCD2');
+  }, async () => {
+    await waitFor(() => model.read(entity).attributes.find(attribute => attribute.name === 'CustomerCode')).toMatchObject({
+      dataType: { nullable: false }, isBusinessKey: true, history: 'SCD2',
+    });
+  });
+  await measure(operation('bulk-edit'), async () => {
+    await (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Click to select or drag to reorder').click();
+    await (await findAttributeRow(rows, 'PrimaryKey')).getByTitle('Select attribute').click();
+    await button(page, 'Bulk Edit').click();
+    const dialog = page.getByRole('dialog', { name: 'Bulk Edit Attributes' });
+    await choose(page, dialog.getByRole('combobox').nth(0), 'nullable');
+    await choose(page, dialog.getByRole('combobox').nth(1), 'false');
+    await button(dialog, 'Apply Changes').click();
+  }, async () => {
+    await waitFor(() => model.read(entity).attributes.map(attribute => attribute.dataType.nullable)).toEqual([false, false]);
+    await button(page, 'Clear selection').click();
+  });
+  await measure(operation('reorder'), async () => {
+    await (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Click to select or drag to reorder')
+      .dragTo(await findAttributeRow(rows, 'PrimaryKey'), { targetPosition: { x: 20, y: 3 } });
+  }, async () => {
     await waitFor(names).toEqual(['CustomerCode', 'PrimaryKey']);
     expect(model.read(entity).attributes.map(attr => attr.ordinalNumber)).toEqual([1, 2]);
   });
-  await report.measure(operation('delete'), () => rows.first().getByTitle('Remove attribute', { exact: true }).click(), async () => {
+  await measure(operation('delete'), async () => {
+    await (await findAttributeRow(rows, 'CustomerCode')).getByTitle('Remove attribute', { exact: true }).click();
+  }, async () => {
     await waitFor(names).toEqual(['PrimaryKey']);
     await expect(rows).toHaveCount(1);
   });
 }
 
-async function sources(page, model, report, entity, target) {
+async function sources(page, model, report, entity, target, base) {
   const operation = name => ({ ...model.descriptor(name, entity), entityType: 'Source' });
   await button(page, 'Sources').click();
   const source = page.locator('.source-block').filter({ has: page.getByTitle('Delete source', { exact: true }) });
   const read = () => model.read(entity).sources[0];
-  await report.measure(operation('create-internal'), async () => {
+  await measureRequired(report, operation('create-internal'), async () => {
     await button(page, 'Add source').click();
     await page.getByRole('menuitem', { name: 'Internal source', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add Internal Source' });
@@ -68,28 +120,33 @@ async function sources(page, model, report, entity, target) {
     await expect(source).toBeVisible();
     await waitFor(() => read()?.sourceLocation).toBe(target.id);
   });
-  await report.measure(operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
+  await measureRequired(report, operation('assign-internal-source-property'), async () => {
+    await assignProperty(page, base.property, base.propertyValue, 'Add source property', source);
+  }, () => waitFor(() => read()?.properties).toMatchObject([
+    { property: base.property, value: base.propertyValue },
+  ]));
+  await measureRequired(report, operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
     await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'PrimaryKey' }]);
   });
-  await report.measure(operation('edit-mapping'), () => choose(page, source.locator('.entity-mapping-table').getByRole('combobox').first(), 'Name'), async () => {
+  await measureRequired(report, operation('edit-mapping'), () => choose(page, source.locator('.entity-mapping-table').getByRole('combobox').first(), 'Name'), async () => {
     await waitFor(() => read()?.mapping[0]?.sourceName).toBe('Name');
   });
-  await report.measure(operation('remove-mapping'), () => source.getByTitle('Remove mapping', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('remove-mapping'), () => source.getByTitle('Remove mapping', { exact: true }).click(), async () => {
     await waitFor(() => read()?.mapping?.length ?? 0).toBe(0);
     await expect(source.getByTitle('Remove mapping', { exact: true })).toHaveCount(0);
   });
-  await report.measure(operation('delete'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).sources).toEqual([]);
   });
-  await report.measure(operation('create-external'), async () => {
+  await measureRequired(report, operation('create-external'), async () => {
     await button(page, 'Add source').click();
     await page.getByRole('menuitem', { name: 'External source', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add External Source' });
-    await choose(page, dialog.getByRole('combobox'), 'FixtureSource');
+    await choose(page, dialog.getByRole('combobox'), base.dataSource);
     await dialog.getByPlaceholder('crm_db.dbo.orders, file path, etc.').fill('fixture/customers.csv');
     await button(dialog, 'Save').click();
-  }, () => waitFor(read).toMatchObject({ dataSource: 'FixtureSource', sourceLocation: 'fixture/customers.csv' }));
-  await report.measure(operation('edit-external'), async () => {
+  }, () => waitFor(read).toMatchObject({ dataSource: base.dataSource, sourceLocation: 'fixture/customers.csv' }));
+  await measureRequired(report, operation('edit-external'), async () => {
     await source.getByTitle('Open details', { exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit External Source' });
     await dialog.getByPlaceholder('Contract or metadata object').fill('fixture/customers.contract.yaml');
@@ -98,7 +155,7 @@ async function sources(page, model, report, entity, target) {
   }, () => waitFor(read).toMatchObject({
     sourceAlias: 'Synthetic customer extract', metadataLocation: 'fixture/customers.contract.yaml',
   }));
-  await report.measure(operation('delete-external'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete-external'), () => source.getByTitle('Delete source', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).sources).toEqual([]);
   });
 }
@@ -108,7 +165,7 @@ async function relationships(page, model, report, entity, target) {
   const relationship = page.locator('.source-block').filter({ has: page.getByTitle('Remove relationship', { exact: true }) });
   const read = () => model.read(entity).relationships[0];
   await button(page, 'Relationships').click();
-  await report.measure(operation('create-internal'), async () => {
+  await measureRequired(report, operation('create-internal'), async () => {
     await button(page, 'Add relationship').click();
     await page.getByRole('menuitem', { name: 'Internal relationship', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add Internal Relationship' });
@@ -118,9 +175,12 @@ async function relationships(page, model, report, entity, target) {
     await button(dialog, 'Save').click();
   }, async () => {
     await expect(relationship).toBeVisible();
-    await waitFor(read).toMatchObject({ targetLocation: target.id, attributes: [{ sourceName: 'PrimaryKey', targetName: target.attributes[0].name }] });
+    await waitFor(read).toMatchObject({
+      targetLocation: target.id,
+      attributes: [{ sourceName: 'PrimaryKey', targetName: model.read(target).attributes[0].name }],
+    });
   });
-  await report.measure(operation('edit-mapping'), async () => {
+  await measureRequired(report, operation('edit-mapping'), async () => {
     await relationship.getByTitle('Open details', { exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Internal Relationship' });
     await choose(page, dialog.locator('.entity-mapping-table').getByRole('combobox').nth(1), 'Name');
@@ -128,10 +188,10 @@ async function relationships(page, model, report, entity, target) {
   }, async () => {
     await waitFor(() => read()?.attributes[0]?.targetName).toBe('Name');
   });
-  await report.measure(operation('delete'), () => relationship.getByTitle('Remove relationship', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete'), () => relationship.getByTitle('Remove relationship', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).relationships).toEqual([]);
   });
-  await report.measure(operation('create-external'), async () => {
+  await measureRequired(report, operation('create-external'), async () => {
     await button(page, 'Add relationship').click();
     await page.getByRole('menuitem', { name: 'External relationship', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add External Relationship' });
@@ -144,13 +204,13 @@ async function relationships(page, model, report, entity, target) {
     targetLocation: 'fixture/customer_lookup.csv', dataSource: 'FixtureSource',
     attributes: [{ sourceName: 'PrimaryKey', targetName: 'CustomerKey' }],
   }));
-  await report.measure(operation('edit-external'), async () => {
+  await measureRequired(report, operation('edit-external'), async () => {
     await relationship.getByTitle('Open details', { exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit External Relationship' });
     await dialog.getByPlaceholder('Alias for display').fill('Fixture lookup');
     await button(dialog, 'Save').click();
   }, () => waitFor(() => read()?.alias).toBe('Fixture lookup'));
-  await report.measure(operation('delete-external'), () => relationship.getByTitle('Remove relationship', { exact: true }).click(),
+  await measureRequired(report, operation('delete-external'), () => relationship.getByTitle('Remove relationship', { exact: true }).click(),
     () => waitFor(() => model.read(entity).relationships).toEqual([]));
 }
 
@@ -168,34 +228,34 @@ async function transformations(page, fixture, model, report, entity) {
   const code = 'def transform(frame):\n    return frame\n';
   await button(page, 'Transformations').click();
 
-  await report.measure(operation('create'), () => button(page, 'Add Step').click(), async () => {
+  await measureRequired(report, operation('create'), () => button(page, 'Add Step').click(), async () => {
     await waitFor(names).toEqual(['Step1']);
   });
-  await report.measure(operation('update'), () => fillAndBlur(stepName, 'Normalize'), async () => {
+  await measureRequired(report, operation('update'), () => fillAndBlur(stepName, 'Normalize'), async () => {
     await waitFor(names).toEqual(['Normalize']);
   });
-  await report.measure(operation('create', python('Normalize')), () => choose(page, step.getByRole('combobox'), 'function'), async () => {
+  await measureRequired(report, operation('create', python('Normalize')), () => choose(page, step.getByRole('combobox'), 'function'), async () => {
     await waitFor(() => fs.existsSync(file('Normalize'))).toBe(true);
     await waitFor(() => model.read(entity).transformations[0]?.function?.source).toBe('Normalize.py');
     await expect(step.getByTitle('Toggle code', { exact: true })).toBeVisible();
   });
-  await report.measure(operation('update-python', python('Normalize')), async () => {
+  await measureRequired(report, operation('update-python', python('Normalize')), async () => {
     await step.getByTitle('Toggle code', { exact: true }).click();
     await fillAndBlur(step.locator('textarea'), code);
   }, async () => {
     await waitFor(() => fs.readFileSync(file('Normalize'), 'utf8')).toBe(code);
     await expect(step.locator('textarea')).toHaveValue(code);
   });
-  await report.measure(operation('rename', python('Normalize'), python('NormalizeRenamed')), () => fillAndBlur(stepName, 'NormalizeRenamed'), async () => {
+  await measureRequired(report, operation('rename', python('Normalize'), python('NormalizeRenamed')), () => fillAndBlur(stepName, 'NormalizeRenamed'), async () => {
     await waitFor(() => fs.readFileSync(file('NormalizeRenamed'), 'utf8')).toBe(code);
     await waitFor(() => model.read(entity).transformations[0]?.function?.source).toBe('NormalizeRenamed.py');
     await expect(stepName).toHaveValue('NormalizeRenamed');
     expect(fs.existsSync(file('Normalize'))).toBe(false);
   });
-  await report.measure(operation('create'), () => button(page, 'Add Step').click(), async () => {
+  await measureRequired(report, operation('create'), () => button(page, 'Add Step').click(), async () => {
     await waitFor(names).toEqual(['NormalizeRenamed', 'Step2']);
   });
-  await report.measure(operation('reorder'), () => steps.nth(1).getByTitle('Drag to reorder')
+  await measureRequired(report, operation('reorder'), () => steps.nth(1).getByTitle('Drag to reorder')
     .dragTo(step, { targetPosition: { x: 20, y: 3 } }), async () => {
     await waitFor(names).toEqual(['Step2', 'NormalizeRenamed']);
     expect(model.read(entity).transformations.map(entry => entry.stepNo)).toEqual([1, 2]);
@@ -210,16 +270,104 @@ async function transformations(page, fixture, model, report, entity) {
   expect(fs.readFileSync(fixturePath(fixture, sourceBeforeMove), 'utf8')).toBe(code);
   await button(page, 'Transformations').click();
 
-  await report.measure(operation('delete', python('NormalizeRenamed')), () => steps.nth(1).getByTitle('Remove', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete', python('NormalizeRenamed')), () => steps.nth(1).getByTitle('Remove', { exact: true }).click(), async () => {
     await waitFor(names).toEqual(['Step2']);
     await waitFor(() => fs.existsSync(file('NormalizeRenamed'))).toBe(false);
   });
-  await report.measure(operation('delete'), () => step.getByTitle('Remove', { exact: true }).click(), async () => {
+  await measureRequired(report, operation('delete'), () => step.getByTitle('Remove', { exact: true }).click(), async () => {
     await waitFor(names).toEqual([]);
   });
 }
 
-async function folderLifecycle(page, fixture, model, report, entity) {
+async function moveSelectedEntities(page, fixture, report, entities, targetFolder) {
+  const destinations = entities.map(entity => ({ ...entity, folder: targetFolder }));
+  const files = entities.flatMap((entity, index) => [entityFile(entity), entityFile(destinations[index])]);
+  const saved = await measureRequired(report, {
+    operation: 'multi-select-move', entityType: 'Model entities',
+    entity: entities.map(entity => entity.name).join(', '), files,
+    details: { targetFolder, count: entities.length },
+  }, async () => {
+    await modelNavigation(page);
+    await button(page.locator('.tree--model'), entities[0].name).click();
+    for (const entity of entities.slice(1)) {
+      await button(page.locator('.tree--model'), entity.name).click({ modifiers: ['Control'] });
+    }
+    await button(page.locator('.tree--model'), entities.at(-1).name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to...', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Move entities', exact: true });
+    await dialog.getByPlaceholder('No folder selected').fill(targetFolder);
+    await button(dialog, 'Move').click();
+  }, async () => {
+    for (let index = 0; index < entities.length; index++) {
+      await waitFor(() => readJson(fixturePath(fixture, entityFile(destinations[index]))).id)
+        .toBe(entities[index].id);
+      await waitFor(() => fs.existsSync(fixturePath(fixture, entityFile(entities[index])))).toBe(false);
+    }
+  });
+  if (!saved) return false;
+  for (const entity of entities) entity.folder = targetFolder;
+  return true;
+}
+
+export async function deleteSelectedLifecycleEntities(page, fixture, report, entities) {
+  const files = entities.map(entityFile);
+  await measureRequired(report, {
+    operation: 'multi-select-delete', entityType: 'Model entities',
+    entity: entities.map(entity => entity.name).join(', '), files,
+    details: { count: entities.length },
+  }, async () => {
+    await modelNavigation(page);
+    await button(page.locator('.tree--model'), entities[0].name).click();
+    for (const entity of entities.slice(1)) {
+      await button(page.locator('.tree--model'), entity.name).click({ modifiers: ['Control'] });
+    }
+    await button(page.locator('.tree--model'), entities.at(-1).name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: new RegExp('Delete ' + entities.length + ' entities') });
+    await button(dialog, 'Delete').click();
+  }, async () => {
+    for (const entity of entities) {
+      await waitFor(() => fs.existsSync(fixturePath(fixture, entityFile(entity)))).toBe(false);
+      await expect(button(page.locator('.tree--model'), entity.name)).toHaveCount(0);
+      fixture.entities.delete(entity.name);
+    }
+  });
+}
+
+async function importLocalCsv(page, fixture, report) {
+  const entity = { name: 'ImportedCustomers', folder: primary, displayName: 'ImportedCustomers' };
+  const file = entityFile(entity);
+  return report.measure({
+    operation: 'import-local-csv', entityType: 'Model entity import', entity: entity.name,
+    files: [file], details: { dataSource: 'FixtureSource', source: 'customers.csv' },
+  }, async () => {
+    await modelNavigation(page);
+    await page.getByTitle('Add Entity', { exact: true }).click();
+    const wizard = page.getByRole('dialog', { name: 'Create Model Entity' });
+    await wizard.getByRole('tab', { name: 'Import from Source' }).click();
+    await choose(page, wizard.getByRole('combobox'), 'FixtureSource');
+    await button(wizard, 'Load Tables').click();
+    await expect(wizard.getByText('customers.csv', { exact: true })).toBeVisible();
+    await wizard.getByRole('checkbox').check();
+    await button(wizard, 'Next').click();
+    await wizard.getByPlaceholder('No folder selected').fill(primary);
+    await button(wizard, 'Next').click();
+    await wizard.getByRole('textbox').first().fill(entity.name);
+    await button(wizard, 'Import Entities').click();
+  }, async () => {
+    await expect(page.getByRole('dialog', { name: 'Create Model Entity' })).toBeHidden({ timeout: 30_000 });
+    await waitFor(() => readJson(fixturePath(fixture, file))).toMatchObject({
+      name: entity.name,
+      sources: [{ dataSource: 'FixtureSource', sourceLocation: 'customers.csv' }],
+      attributes: [{ name: 'customer_id' }, { name: 'full_name' }],
+    });
+    entity.id = readJson(fixturePath(fixture, file)).id;
+    entity.description = readJson(fixturePath(fixture, file)).description;
+    fixture.entities.set(entity.name, entity);
+  });
+}
+
+async function folderLifecycle(page, fixture, model, report, entity, base) {
   const folder = 'LifecycleFolder';
   const folderPath = 'Core/' + folder;
   const folderMetadata = name => 'Model/Core/' + name + '/.properties.json';
@@ -228,7 +376,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   const operation = (operation, name = folder, files = [folderMetadata(name)]) => ({
     operation, entityType: 'Folder', entity: name, files,
   });
-  await report.measure(operation('create'), async () => {
+  await measureRequired(report, operation('create'), async () => {
     await folderMenu(page, 'Core', 'New Folder...');
     const dialog = page.getByRole('dialog', { name: 'Create Folder' });
     await dialog.getByLabel('Folder name').fill(folder);
@@ -242,23 +390,27 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   if (await core.locator('.chevron--open').count() === 0) await core.locator('.chevron').click();
   await selectFolder(page, folder);
   const id = read(folder).id;
-  await report.measure(operation('update'), () => fillAndBlur(page.getByPlaceholder('Optional description'), 'Lifecycle folder'), async () => {
+  await measureRequired(report, operation('update'), () => fillAndBlur(page.getByPlaceholder('Optional description'), 'Lifecycle folder'), async () => {
     await waitFor(() => read(folder)).toMatchObject({ id, description: 'Lifecycle folder' });
   });
-  await report.measure(operation('assign-property'), () => assignProperty(page, 'Tier', 'Standard', 'Add folder property'), async () => {
-    await waitFor(() => read(folder)?.properties).toMatchObject([{ property: 'Tier', value: 'Standard' }]);
+  await measureRequired(report, operation('assign-property'), () => assignProperty(page, base.property, base.propertyValue, 'Add folder property'), async () => {
+    await waitFor(() => read(folder)?.properties).toMatchObject([
+      { property: base.property, value: base.propertyValue },
+    ]);
   });
 
   const product = page.getByText('Data Product', { exact: true }).locator('..').getByRole('combobox');
   const module = page.getByText('Data Module', { exact: true }).locator('..').getByRole('combobox');
-  await report.measure(operation('assign-product-and-module'), async () => {
+  await measureRequired(report, operation('assign-product-and-module'), async () => {
     await choose(page, product, 'LifecycleProduct');
     await choose(page, module, 'LifecycleProductModule');
-  }, () => waitFor(() => read(folder)).toMatchObject({ dataProduct: 'LifecycleProduct', dataModule: 'LifecycleProductModule' }));
+  }, () => waitFor(() => read(folder)).toMatchObject({
+    dataProduct: base.dataProduct, dataModule: base.dataModule,
+  }));
 
   const child = 'Nested';
   const childFile = parent => 'Model/Core/' + parent + '/' + child + '/.properties.json';
-  await report.measure(operation('create-nested', child, [childFile(folder)]), async () => {
+  await measureRequired(report, operation('create-nested', child, [childFile(folder)]), async () => {
     await folderMenu(page, folder, 'New Folder...');
     const dialog = page.getByRole('dialog', { name: 'Create Folder' });
     await dialog.getByLabel('Folder name').fill(child);
@@ -269,15 +421,20 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   const childId = readJson(fixturePath(fixture, childFile(folder))).folders[0].id;
 
   const moved = await model.clone(entity);
+  if (!moved) throw new Error('Entity clone failed; dependent folder operations were skipped.');
+  await model.rename(moved, moved.name + '_renamed');
   await model.move(moved, folderPath + '/' + child);
-  const checkInheritance = () => expect(page.locator('.chip--inherited').filter({ hasText: 'Tier' })).toContainText('Standard');
+  const checkInheritance = () => expect(page.locator('.chip--inherited').filter({ hasText: base.property }))
+    .toContainText(base.propertyValue);
   await checkInheritance();
   const entityOperation = name => ({ ...model.descriptor(name, moved), entityType: 'Entity property' });
-  await report.measure(entityOperation('override'), () => assignProperty(page, 'Tier', 'Gold'), async () => {
-    await waitFor(() => model.read(moved).properties).toMatchObject([{ property: 'Tier', value: 'Gold' }]);
-    await expect(page.locator('.chip').filter({ hasText: 'Tier' })).toContainText('Gold');
+  await measureRequired(report, entityOperation('override'), () => assignProperty(page, base.property, base.propertyValue), async () => {
+    await waitFor(() => model.read(moved).properties).toMatchObject([
+      { property: base.property, value: base.propertyValue },
+    ]);
+    await expect(page.locator('.chip').filter({ hasText: base.property })).toContainText(base.propertyValue);
   });
-  await report.measure(entityOperation('remove-override'), () => page.getByLabel('Remove Tier', { exact: true }).click(), async () => {
+  await measureRequired(report, entityOperation('remove-override'), () => page.getByLabel('Remove ' + base.property, { exact: true }).click(), async () => {
     await waitFor(() => model.read(moved).properties?.length ?? 0).toBe(0);
     await checkInheritance();
   });
@@ -287,7 +444,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   await modelNavigation(page);
   if (await core.locator('.chevron--open').count() === 0) await core.locator('.chevron').click();
   await selectFolder(page, folder);
-  await report.measure(operation('rename', folder, [
+  await measureRequired(report, operation('rename', folder, [
     folderMetadata(folder), folderMetadata(renamed), childFile(folder), childFile(renamed), entityFile(moved), entityFile(renamedEntity),
   ]), () => fillAndBlur(field(page, 'Folder Name'), renamed), async () => {
     await waitFor(() => read(renamed)).toMatchObject({ name: renamed, id });
@@ -302,7 +459,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   await model.remove(moved);
   await modelNavigation(page);
   if (await core.locator('.chevron--open').count() === 0) await core.locator('.chevron').click();
-  await report.measure(operation('delete', renamed, [folderMetadata(renamed), childFile(renamed)]), async () => {
+  await measureRequired(report, operation('delete', renamed, [folderMetadata(renamed), childFile(renamed)]), async () => {
     await folderMenu(page, renamed, 'Delete Folder');
     await button(page.getByRole('dialog', { name: 'Delete folder?' }), 'Delete').click();
   }, async () => {
@@ -322,18 +479,18 @@ async function sharedFunction(page, fixture, model, report, entity) {
   const descriptor = (operation, files) => ({
     ...model.descriptor(operation, entity, files), entityType: 'Shared Function',
   });
-  await report.measure(descriptor('edit', [entityFile(entity), source]), async () => {
+  await measureRequired(report, descriptor('edit', [entityFile(entity), source]), async () => {
     await steps.first().getByTitle('Toggle code', { exact: true }).click();
     await fillAndBlur(steps.first().locator('textarea'), code);
   }, () => waitFor(() => fs.readFileSync(file, 'utf8')).toBe(code));
 
-  await report.measure(descriptor('remove-one-reference', [entityFile(entity)]), () => steps.first().getByTitle('Remove', { exact: true }).click(), async () => {
+  await measureRequired(report, descriptor('remove-one-reference', [entityFile(entity)]), () => steps.first().getByTitle('Remove', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).transformations.map(entry => entry.name)).toEqual(['Shared2']);
     expect(fs.readFileSync(file, 'utf8')).toBe(code);
     await steps.first().getByTitle('Toggle code', { exact: true }).click();
     await expect(steps.first().locator('textarea')).toHaveValue(code);
   });
-  await report.measure(descriptor('remove-last-local-reference', [entityFile(entity)]), () => steps.first().getByTitle('Remove', { exact: true }).click(), async () => {
+  await measureRequired(report, descriptor('remove-last-local-reference', [entityFile(entity)]), () => steps.first().getByTitle('Remove', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).transformations).toEqual([]);
     expect(fs.readFileSync(file, 'utf8')).toBe(code);
   });
@@ -343,7 +500,7 @@ async function sharedFunction(page, fixture, model, report, entity) {
   await button(page, 'Transformations').click();
   await steps.first().getByTitle('Toggle code', { exact: true }).click();
   await expect(steps.first().locator('textarea')).toHaveValue(code);
-  await report.measure({
+  await measureRequired(report, {
     ...model.descriptor('remove-last-reference', peer, [entityFile(peer), source]), entityType: 'Shared Function',
   }, () => steps.first().getByTitle('Remove', { exact: true }).click(), async () => {
     await waitFor(() => model.read(peer).transformations).toEqual([]);
@@ -353,24 +510,49 @@ async function sharedFunction(page, fixture, model, report, entity) {
 
 export async function modelLifecycle(page, fixture, model, report) {
   const customer = fixture.entities.get('Customer');
+  const base = fixture.lifecycleBase;
   let entity;
+  let related;
   try {
     entity = await model.create('LifecycleEntity', primary);
     if (entity) {
       await model.update(entity, 'Lifecycle description', 'Lifecycle display name');
       await model.rename(entity, 'LifecycleRenamed');
+      related = await model.create('LifecycleRelatedEntity', primary);
+      if (related) {
+        await model.update(related, 'Related lifecycle entity', 'Related lifecycle entity');
+        await selectModel(page, related.name);
+        await button(page, 'Attributes').click();
+        await button(page, 'Add Attribute').click();
+        const rows = attributeRows(page);
+        const name = rows.last().locator('input').first();
+        await fillAndBlur(name, 'Name');
+        await choose(page, rows.last().getByRole('combobox').first(), 'text');
+        await waitFor(() => model.read(related).attributes.map(attribute => attribute.name)).toEqual(['PrimaryKey', 'Name']);
+      }
     }
   } catch (error) {
     report.recordFailure('Model entity create, update or rename: ' + error.message);
   }
+  fixture.lifecycleEntities = [entity, related].filter(Boolean);
+  try {
+    const imported = await importLocalCsv(page, fixture, report);
+    if (imported) fixture.lifecycleEntities.push({ name: 'ImportedCustomers', folder: primary,
+      id: readJson(fixturePath(fixture, entityFile({ name: 'ImportedCustomers', folder: primary }))).id });
+  } catch (error) {
+    report.recordFailure('Local CSV Import Wizard: ' + error.message);
+  }
+  if (entity && related) {
+    const moved = await moveSelectedEntities(page, fixture, report, [entity, related], archive);
+    if (moved) await moveSelectedEntities(page, fixture, report, [entity, related], primary);
+  }
   if (entity) {
     for (const [label, action] of [
-      ['attributes', () => attributes(page, model, report, entity)],
-      ['sources', () => sources(page, model, report, entity, customer)],
-      ['relationships', () => relationships(page, model, report, entity, customer)],
+      ['attributes', () => attributes(page, model, report, entity, base)],
+      ['sources', () => sources(page, model, report, entity, customer, base)],
+      ['relationships', () => relationships(page, model, report, entity, related || customer)],
       ['transformations', () => transformations(page, fixture, model, report, entity)],
-      ['folder lifecycle', () => folderLifecycle(page, fixture, model, report, entity)],
-      ['entity delete', () => model.remove(entity)],
+      ['folder lifecycle', () => folderLifecycle(page, fixture, model, report, entity, base)],
     ]) {
       try {
         await action();

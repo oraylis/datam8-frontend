@@ -16,6 +16,20 @@ export const waitFor = (read, description) => expect.poll(() => {
 
 export const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 export const option = (page, name) => page.getByRole('option', { name, exact: true });
+export const attributeRows = page => page.locator('.entity-attributes-table > .value-row:not(:first-child)');
+
+export async function measureRequired(report, ...args) {
+  if (!await report.measure(...args)) throw new Error('Skipping dependent operations after a failed persistence check.');
+  return true;
+}
+
+export async function findAttributeRow(rows, name) {
+  for (let index = 0; index < await rows.count(); index++) {
+    const row = rows.nth(index);
+    if (await row.locator('input').first().inputValue() === name) return row;
+  }
+  throw new Error('Attribute row not found: ' + name);
+}
 
 export function field(scope, label) {
   return scope.getByText(label, { exact: true }).locator('..').getByRole('textbox').first();

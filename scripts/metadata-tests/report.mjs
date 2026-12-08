@@ -8,7 +8,7 @@ import { expect } from '@playwright/test';
 import { backendPids } from '../desktop-workspace-test-support.mjs';
 import { filesIn } from './fixture.mjs';
 
-import { isPersistenceRequest, operationTiming, round, stats } from './measurements.mjs';
+import { isPersistenceRequest, isWrite, operationTiming, round, stats } from './measurements.mjs';
 
 const exec = promisify(execFile);
 
@@ -231,6 +231,9 @@ export function createReport(directory, configuration, fixture, started) {
       expect(events.slice(eventIndex), 'Unexpected backend failures or renderer exceptions').toEqual([]);
       const after = fileStamps(roots);
       row.changedFiles = changedFiles(previousFiles, after);
+      if (row.changedFiles.length && row.requests.some(isWrite)) {
+        row.persistenceObservedAt = performance.now();
+      }
       previousFiles = after;
       if (!diagnostic) {
         expect(row.changedFiles.filter(file => !files.includes(file)), 'Unexpected files changed').toEqual([]);
@@ -293,7 +296,7 @@ export function createReport(directory, configuration, fixture, started) {
     json('renderer.log.json', frontend);
     // Join chunks before redacting to catch a token split between writes.
     fs.writeFileSync(path.join(directory, 'desktop-backend.log'), redact(desktop.map(row => row.text).join('')));
-    const baseline = measurements.filter(row => !row.diagnostic);
+    const baseline = measurements.filter(row => !row.diagnostic && row.status === 'passed' && !row.expectedFailure);
     const grouped = Map.groupBy(baseline, row =>
       row.entityType + ' / ' + row.operation + ' / ' + row.modelEntities);
     const byRequest = Map.groupBy(baseline.flatMap(row => row.api.map(request => ({

@@ -188,7 +188,7 @@ const persistBaseListItems = async (
     const prevItem = previousByKey.get(locator);
     if (prevItem) {
       if (!deepEqual(prevItem, nextItem)) {
-        await patchEntity(locator, nextItem, opts);
+        await patchEntity(locator, nextItem, { save: opts?.save, replaceExtraFields: true });
         hadMutation = true;
       }
       previousByKey.delete(locator);

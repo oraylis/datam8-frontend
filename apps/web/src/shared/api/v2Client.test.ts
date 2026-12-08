@@ -227,6 +227,25 @@ describe("v2Client collection creation", () => {
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ displayName: "Changed" }) }),
     );
   });
+
+  it("sends explicit dynamic-field replacement and deletion options", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await patchEntity("/propertyValues/Priority/Existing", { name: "Existing" }, {
+      save: false,
+      replaceExtraFields: true,
+      deleteExtraFields: ["attr_1", "attr_2"],
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/entities/propertyValues/Priority/Existing");
+    expect(parsed.searchParams.get("replaceExtraFields")).toBe("true");
+    expect(parsed.searchParams.getAll("deleteExtraFields")).toEqual(["attr_1", "attr_2"]);
+    expect(init).toMatchObject({ method: "PATCH", body: JSON.stringify({ name: "Existing" }) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("backend entity IDs", () => {

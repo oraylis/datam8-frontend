@@ -391,11 +391,15 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
     if (!name) continue;
     await openBase(page, label);
     const file = fileFor(label);
+    const propertyReferenceFiles = label === 'Property Values' ? [
+      'Model/Core/LifecycleFolder/.properties.json',
+      'Model/Core/LifecycleFolder/Nested/LifecycleRenamed_copy_renamed.json',
+    ] : [];
     const key = label.replaceAll(' ', '').replace(/^./, char => char.toLowerCase());
     const item = () => readJson(fixturePath(fixture, file))[key]?.find(entry => entry.name === name);
     const saved = await measureRequired(report, {
       operation: 'delete-after-generation-and-reload', entityType: label, entity: name,
-      files: [file, ...(label === 'Properties' ? [fileFor('Property Values')] : [])],
+      files: [file, ...propertyReferenceFiles, ...(label === 'Properties' ? [fileFor('Property Values')] : [])],
     }, async () => {
       await row(page, display).hover();
       await page.getByLabel('Delete ' + display, { exact: true }).click();
@@ -405,6 +409,15 @@ export async function deleteLifecycleBaseItems(page, fixture, report) {
         const values = readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues;
         expect(values.filter(value => value.property === name)).toEqual([]);
         expect(values.map(value => [value.property, value.name])).toEqual([['Tier', 'Standard'], ['Tier', 'Gold']]);
+      }
+      if (label === 'Property Values') {
+        const folderPath = fixturePath(fixture, propertyReferenceFiles[0]);
+        const entityPath = fixturePath(fixture, propertyReferenceFiles[1]);
+        const folderProperties = fs.existsSync(folderPath) ? readJson(folderPath).folders[0]?.properties ?? [] : [];
+        const entityProperties = fs.existsSync(entityPath) ? readJson(entityPath).properties ?? [] : [];
+        for (const reference of [...folderProperties, ...entityProperties]) {
+          expect(reference).not.toMatchObject({ property: 'LifecycleProperties', value: name });
+        }
       }
       await expect(row(page, display)).toHaveCount(0);
     });

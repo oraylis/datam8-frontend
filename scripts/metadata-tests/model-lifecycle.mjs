@@ -31,7 +31,9 @@ async function attributes(page, model, report, entity, base) {
     await waitFor(() => model.read(entity).attributes[1]?.dataType?.type).toBe(base.dataType);
   });
   await measure(operation('assign-attribute-type'), async () => {
-    await added.getByTitle('Open details', { exact: true }).click();
+    const details = added.getByTitle('Open details', { exact: true });
+    await details.focus();
+    await details.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Attribute Details' });
     const control = dialog.getByText('Attribute Type', { exact: true }).locator('..').getByRole('combobox');
     // Attribute type options display their configured displayName, while the saved
@@ -60,7 +62,9 @@ async function attributes(page, model, report, entity, base) {
     { property: base.property, value: base.propertyValue },
   ]));
   await measure(operation('edit-detail-fields'), async () => {
-    await added.getByTitle('Open details', { exact: true }).click();
+    const details = added.getByTitle('Open details', { exact: true });
+    await details.focus();
+    await details.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Attribute Details' });
     await dialog.getByLabel('Display Name').fill('Customer Code');
     await dialog.getByLabel('Unit').fill('identifier');
@@ -465,7 +469,11 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
     ]);
     await expect(page.locator('.chip').filter({ hasText: base.property })).toContainText(base.propertyValue);
   });
-  await measureRequired(report, entityOperation('remove-override'), () => page.getByLabel('Remove ' + base.property, { exact: true }).click(), async () => {
+  await measureRequired(report, entityOperation('remove-override'), async () => {
+    const remove = page.getByLabel('Remove ' + base.property, { exact: true });
+    await remove.focus();
+    await remove.press('Enter');
+  }, async () => {
     await waitFor(() => model.read(moved).properties?.length ?? 0).toBe(0);
     await checkInheritance();
   });

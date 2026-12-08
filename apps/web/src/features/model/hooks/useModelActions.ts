@@ -3,8 +3,8 @@ import { useModelEditor } from "../ModelEditorContext";
 import { useConfirm } from "../../../shared/hooks/useConfirm";
 import { ModelEntity } from "../model-types";
 import { findModelEntityDependents } from "../model-deps";
-import { locatorToClientString, modelLocatorFromRelPath } from "../locator-utils";
-import { cloneEntity, entityContentWithId, deleteModelEntityByRelPath, patchEntity, saveModel, saveModelEntityByRelPath } from "../../../shared/api/v2Client";
+import { locatorToClientString, modelFolderPath, modelKeyFromLocator, modelLocatorFromRelPath } from "../locator-utils";
+import { cloneEntity, entityContentWithId, deleteEntity, patchEntity, saveModel } from "../../../shared/api/v2Client";
 
 export function useModelActions({
   onSaveNotification,
@@ -50,26 +50,11 @@ export function useModelActions({
         const existingNames: Set<string> = new Set(modelEntities.map((m: ModelEntity) => m.name).concat(newEntities.map(n => n.name)));
         const newName = generateNewName(ent.name, existingNames);
         
-        // Construct new relPath
-        const parts = ent.relPath.split("/");
-        const oldFileName = parts[parts.length - 1];
-        // Preserve extension if present
-        const extension = oldFileName.endsWith(".json") ? ".json" : ""; 
-        
-        parts[parts.length - 1] = newName + extension;
-        const newRelPath = parts.join("/");
-        
-        // Match backend locator logic: /Zone/Product/Module/Name
-        // The locator should NOT include the extension, similar to how it is derived in backend listModelEntities
-        // but we are building it manually here.
-        // The backend logic in listModelEntities:
-        // const relPath = path.relative(root, absPath);
-        // const locator = normalizeLocator(relPath); -> removes .json
-        // So we should construct locator from relPath without extension.
-        
-        const newLocator = modelLocatorFromRelPath(newRelPath);
-
-        const clonedWrapper = await cloneEntity(ent.locator || modelLocatorFromRelPath(ent.relPath), newLocator, { save: false });
+        const sourceLocator = ent.locator || modelLocatorFromRelPath(ent.relPath);
+        const folder = modelFolderPath(ent);
+        const newLocator = `/modelEntities/${[folder, newName].filter(Boolean).join("/")}`;
+        const clonedWrapper = await cloneEntity(sourceLocator, newLocator, { save: false });
+        const newRelPath = modelKeyFromLocator(newLocator);
         const clonedContent = structuredClone(entityContentWithId(clonedWrapper));
         clonedContent.name = newName;
         let shouldPatchClone = false;
@@ -203,7 +188,7 @@ export function useModelActions({
       // 3. Save all new and updated entities
           await Promise.all(
             updates.map(e =>
-              saveModelEntityByRelPath(e.relPath, e.content as Record<string, unknown>, { save: false })
+              patchEntity(e.locator || modelLocatorFromRelPath(e.relPath), e.content as Record<string, unknown>, { save: false })
                 .catch((err) => { throw new Error(`Failed to save "${e.name}": ${err instanceof Error ? err.message : String(err)}`); })
             ),
           );
@@ -390,16 +375,17 @@ export function useModelActions({
        try {
            // Save updates
            await Promise.all(updates.map(e => 
-               saveModelEntityByRelPath(e.relPath, e.content as Record<string, unknown>)
+               patchEntity(e.locator || modelLocatorFromRelPath(e.relPath), e.content as Record<string, unknown>, { save: false })
                  .catch((err) => { throw new Error(`Failed to save "${e.name}": ${err instanceof Error ? err.message : String(err)}`); })
            ));
            
            // Delete files
            await Promise.all(deletable.map(e => 
-               deleteModelEntityByRelPath(e.relPath)
+               deleteEntity(e.locator || modelLocatorFromRelPath(e.relPath), { save: false })
                  .catch((err) => { throw new Error(`Failed to delete "${e.name}": ${err instanceof Error ? err.message : String(err)}`); })
            ));
 
+           await saveModel();
            // Update state
            setModelEntities((prev: ModelEntity[]) => {
                const map = new Map(prev.map(p => [p.locator, p]));

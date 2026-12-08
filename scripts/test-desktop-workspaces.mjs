@@ -105,9 +105,29 @@ try {
   await page.locator('.generator-panel').getByRole('button', { name: 'Generate', exact: true }).click();
   await expect.poll(() => fs.existsSync(path.join(path.dirname(first), 'Output/generated/hello.txt')), { timeout: 60_000 }).toBe(true);
   await page.screenshot({ path: path.join(diagnostics, 'workspace.png') });
+  const solutionDir = path.join(temp, 'External-path solution');
+  const basePath = path.join(temp, 'External definitions');
+  const modelPath = '../External entities';
+  fs.mkdirSync(solutionDir);
+  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, solutionDir);
+  await page.getByTitle('New', { exact: true }).click();
+  const wizard = page.getByRole('dialog', { name: 'Create New Solution' });
+  await wizard.getByLabel('Solution name').fill('ExternalPaths');
+  await wizard.getByRole('button', { name: 'Browse' }).click();
+  await wizard.getByRole('button', { name: 'Show solution paths' }).click();
+  await wizard.getByLabel('Model path').fill(modelPath);
+  await wizard.getByLabel('Base path').fill(basePath);
+  await wizard.getByRole('button', { name: 'Create Solution' }).click();
+  await expect(wizard).toBeHidden({ timeout: 60_000 });
+  const descriptor = path.join(solutionDir, 'ExternalPaths.dm8s');
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toContain(descriptor);
+  expect(JSON.parse(fs.readFileSync(descriptor, 'utf8'))).toMatchObject({ basePath, modelPath });
+  expect(fs.statSync(path.resolve(solutionDir, modelPath)).isDirectory()).toBe(true);
+  expect(fs.statSync(basePath).isDirectory()).toBe(true);
+
   await app.close(); app = null;
   for (const pid of originalPids) expect(() => process.kill(pid, 0)).toThrow();
-  console.log('PASS: startup cancellation/retry, Reload reads external changes without reopening or saving, real Electron save barrier, A → B → failed open → A, same backend PID, stale write rejection, generation and shutdown');
+  console.log('PASS: startup cancellation/retry, Reload reads external changes without reopening or saving, real Electron save barrier, A → B → failed open → A, same backend PID, stale write rejection, generation, external-path init and shutdown');
   console.log(JSON.stringify(metrics));
 } catch (error) {
   if (page && !page.isClosed()) await page.screenshot({ path: path.join(diagnostics, 'failure.png') }).catch(() => {});

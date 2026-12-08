@@ -1,3 +1,4 @@
+import { BackendApiError } from "../shared/api/backendClient";
 import { useCallback, useEffect, useMemo, useRef, useState, CSSProperties, type ChangeEvent } from "react";
 import {
   Button,
@@ -21,9 +22,12 @@ import { GeneratorPanel } from "../features/generator/GeneratorPanel";
 import { RefreshSchemasDialog } from "../features/model/components/workspace/base-editor/RefreshSchemasDialog";
 import { SolutionDialog } from "./SolutionDialog";
 import { SolutionLoadingDialog } from "./SolutionLoadingDialog";
+import { SolutionSettingsDialog } from "../features/solution/SolutionSettingsDialog";
+import type { SolutionSettingsValues } from "../features/solution/SolutionSettingsFields";
+import { requestBackendApi } from "../shared/api/backendClient";
 import { CreateModelEntityWizard } from "../features/model/components/CreateModelEntityWizard";
 import { MoveEntitiesDialog } from "../features/model/components/MoveEntitiesDialog";
-import { NewProjectDialog } from "./NewProjectDialog";
+import { NewSolutionDialog } from "./NewSolutionDialog";
 import { WindowsTitleBar } from "./WindowsTitleBar";
 import { DeveloperTools } from "../features/developer/DeveloperTools";
 import { useDesktopUpdates } from "../features/updates/useDesktopUpdates";
@@ -39,7 +43,9 @@ import { useResizablePane } from "../features/layout/useResizablePane";
 import { buildTree, detectBaseType, getFolderMeta, indexFolderEntities, normalizeFolderPath, resolveFolderInheritance } from "../features/model/model-utils";
 import {
   folderLocatorFromFolderPath,
-  modelFolderPathFromRelPath,
+  modelFolderPath,
+  modelKeyFromLocator,
+  locatorToClientString,
   modelFolderLocatorFromFolderPath,
   modelLocatorFromRelPath,
   rebaseModelRelPath,
@@ -204,13 +210,8 @@ const persistBaseListItems = async (
       continue;
     }
 
-    try {
-      await createEntity(locator, nextItem, opts);
-      hadMutation = true;
-    } catch {
-      await patchEntity(locator, nextItem, opts);
-      hadMutation = true;
-    }
+    await createEntity(locator, nextItem, opts);
+    hadMutation = true;
   }
 
   for (const [locator] of previousByKey) {
@@ -275,7 +276,8 @@ export function AppShell() {
     loadSolution,
   } = useSolution();
   const [appMode, setAppMode] = useState<RuntimeAppMode>(config.mode);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newSolutionOpen, setNewSolutionOpen] = useState(false);
+  const [solutionSettingsOpen, setSolutionSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   const [moveTargets, setMoveTargets] = useState<string[]>([]);
@@ -289,7 +291,6 @@ export function AppShell() {
     itemName: string;
     token: number;
   } | null>(null);
-  const [projectRootHint, setProjectRootHint] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const appRootRef = useRef<HTMLDivElement | null>(null);
   const entityPersistRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -446,21 +447,6 @@ export function AppShell() {
   }, [error, showAppError]);
 
   useEffect(() => {
-    const stored = localStorage.getItem("dm8_solution_path");
-    if (stored) {
-      const parts = stored.split(/[\\/]/).slice(0, -1);
-      setProjectRootHint(parts.join("/"));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (solutionPath) {
-      const parts = solutionPath.split(/[\\/]/).slice(0, -1);
-      setProjectRootHint(parts.join("/"));
-    }
-  }, [solutionPath]);
-
-  useEffect(() => {
     if (!window.desktop?.isElectron || !window.desktop?.window?.setSolutionPath) return;
     void window.desktop.window.setSolutionPath(solutionPath || null);
   }, [solutionPath]);
@@ -477,7 +463,7 @@ export function AppShell() {
   const applyLoadedSolution = useCallback(
     (
       result?: { modelEntities: ModelEntity[]; baseEntities: BaseEntity[]; folderEntities?: FolderEntity[] } | null,
-      options?: { resetWorkspace?: boolean },
+      options?: { resetWorkspace?: boolean; keepFolderSelection?: boolean },
     ) => {
       if (!result) return;
       if (options?.resetWorkspace) {
@@ -494,7 +480,7 @@ export function AppShell() {
       patchedBasePayloadRef.current.clear();
       patchedBaseInFlightRef.current.clear();
       setBaseItemSelectionRequest(null);
-      setSelectedFolderPath(null);
+      if (!options?.keepFolderSelection) setSelectedFolderPath(null);
     },
     [clearAllDrafts, closeAllTabs, setBaseEntities, setFolderEntities, setModelEntities, setSelectedFolderPath],
   );
@@ -547,7 +533,8 @@ export function AppShell() {
               try {
                 await patchEntity(locator, nextEntity.content as Record<string, unknown>, { save: false });
                 hadMutation = true;
-              } catch {
+              } catch (error) {
+                if (!(error instanceof BackendApiError) || error.status !== 404) throw error;
                 await createEntity(locator, nextEntity.content as Record<string, unknown>, { save: false });
                 hadMutation = true;
               }
@@ -860,14 +847,14 @@ export function AppShell() {
     [browserLike, electronLike, pickElectronSolution, serverDialog, setPickerInput, setPickerOpen],
   );
 
-  const handleProjectCreated = useCallback(
+  const handleSolutionCreated = useCallback(
     async (createdSolutionPath: string) => {
       const result = await loadSolution({ kind: electronLike ? "electron-path" : "server-path", path: createdSolutionPath });
       if (!result) {
         throw new Error("Failed to load created solution");
       }
       applyLoadedSolution(result, { resetWorkspace: true });
-      setNewProjectOpen(false);
+      setNewSolutionOpen(false);
     },
     [applyLoadedSolution, loadSolution, electronLike],
   );
@@ -900,9 +887,11 @@ export function AppShell() {
         ? [...relPathParts.slice(0, -1), `${nextEntityName}${extension}`].join("/")
         : fromRelPath;
       let nextContent = updated.content;
+      let nextLocator = updated.locator || modelLocatorFromRelPath(fromRelPath);
       try {
         if (renameRequested) {
-          const renamed = await renameEntity(modelLocatorFromRelPath(fromRelPath), updated.name);
+          const renamed = await renameEntity(nextLocator, updated.name);
+          nextLocator = locatorToClientString({ locator: renamed?.locator, relPath: toRelPath });
           const previousContent = modelEntities.find((entity) => entity.relPath === fromRelPath)?.content;
           const renamedContent = renamed?.entity as ModelEntity["content"] | undefined;
           if (nextContent.transformations && renamedContent?.transformations) {
@@ -928,17 +917,17 @@ export function AppShell() {
             previousNonLocatorContent,
           );
           if (hasNonIdentityPatch) {
-            await patchEntity(modelLocatorFromRelPath(toRelPath), nextNonLocatorContent);
+            await patchEntity(nextLocator, nextNonLocatorContent);
           }
         } else {
-          await patchEntity(modelLocatorFromRelPath(fromRelPath), updated.content as Record<string, unknown>);
+          await patchEntity(nextLocator, updated.content as Record<string, unknown>);
         }
         const persisted: ModelEntity = {
           ...updated,
           content: nextContent,
           name: nextEntityName || updated.name,
           relPath: toRelPath,
-          locator: modelLocatorFromRelPath(toRelPath),
+          locator: nextLocator,
         };
         setModelEntities((list) => list.map((m) => (m.relPath === fromRelPath ? persisted : m)));
         setModelTabs((tabs) =>
@@ -947,7 +936,7 @@ export function AppShell() {
               ? {
                 ...t,
                 relPath: toRelPath,
-                dirty: false,
+                dirty: renameRequested,
                 title: persisted.name,
               }
               : t,
@@ -966,7 +955,8 @@ export function AppShell() {
         if (activeWorkTab === `entity:${fromRelPath}`) {
           setActiveWorkTab(`entity:${toRelPath}`);
         }
-        setTabDirty(toRelPath, "entity", false);
+        if (!renameRequested) setTabDirty(toRelPath, "entity", false);
+        return persisted;
       } catch (err) {
         setTabDirty(fromRelPath, "entity", true);
         throw err;
@@ -988,16 +978,20 @@ export function AppShell() {
   const renameModelFolder = useCallback(
     async (fromFolder: string, toFolder: string) => {
       if (!fromFolder || !toFolder || fromFolder === toFolder) return;
-      const fromFolderPath = normalizeFolderPath(fromFolder.replace(/^Model\/?/i, ""));
-      const toFolderPath = normalizeFolderPath(toFolder.replace(/^Model\/?/i, ""));
-      const modelRoot = normalizeFolderPath(solution?.modelPath || "Model") || "Model";
-
-      await moveEntities(modelFolderLocatorFromFolderPath(fromFolderPath), modelFolderLocatorFromFolderPath(toFolderPath));
+      const fromFolderPath = normalizeFolderPath(fromFolder);
+      const toFolderPath = normalizeFolderPath(toFolder);
+      const moved = await moveEntities(modelFolderLocatorFromFolderPath(fromFolderPath), modelFolderLocatorFromFolderPath(toFolderPath));
+      const byLocator = new Map(moved.map((item) => [locatorToClientString({ locator: item.locator }), item]));
       setModelEntities((prev) =>
         prev.map((m) => {
           const relPath = rebaseModelRelPath(m.relPath, fromFolderPath, toFolderPath);
           if (relPath === m.relPath) return m;
-          return { ...m, relPath, locator: modelLocatorFromRelPath(relPath) };
+          const saved = byLocator.get(modelLocatorFromRelPath(relPath));
+          return {
+            ...m, relPath,
+            locator: locatorToClientString({ locator: saved?.locator, relPath }),
+            content: (saved?.entity as ModelEntity["content"] | undefined) ?? m.content,
+          };
         }),
       );
       setModelTabs((prev) => prev.map((t) => {
@@ -1011,11 +1005,13 @@ export function AppShell() {
           const nextFolderPath = currentPath === fromFolderPath
             ? toFolderPath
             : `${toFolderPath}/${currentPath.slice(fromFolderPath.length + 1)}`;
-          const nextRelPath = `${modelRoot}/${nextFolderPath}/.properties.json`;
+          const nextRelPath = `Model/${nextFolderPath}/.properties.json`;
           const nextName = nextFolderPath.split("/").filter(Boolean).pop() || entry.name;
+          const locator = folderLocatorFromFolderPath(nextFolderPath);
+          const saved = byLocator.get(locator);
           return {
             ...entry,
-            locator: folderLocatorFromFolderPath(nextFolderPath),
+            locator: locatorToClientString({ locator: saved?.locator }) || locator,
             folderPath: nextFolderPath,
             relPath: nextRelPath,
             name: currentPath === fromFolderPath ? nextName : entry.name,
@@ -1071,7 +1067,6 @@ export function AppShell() {
     },
     [
       selectedFolderPath,
-      solution?.modelPath,
       setActiveWorkTab,
       setDirtyFolderPaths,
       setFolderEntities,
@@ -1142,7 +1137,7 @@ export function AppShell() {
             (entity.content || {}) as Record<string, unknown>,
           );
           if (Object.keys(patch).length === 0) continue;
-          await patchEntity(modelLocatorFromRelPath(entity.relPath), patch);
+          await patchEntity(entity.locator || modelLocatorFromRelPath(entity.relPath), patch);
         }
 
         const currentFoldersByPath = new Map(
@@ -1207,8 +1202,7 @@ export function AppShell() {
       folderPath: string,
       options?: { confirm?: boolean; allowZoneRoot?: boolean; notifySuccess?: boolean; notifyFailure?: boolean },
     ): Promise<boolean> => {
-      const normalizedRaw = normalizeFolderPath(folderPath);
-      const normalized = normalizedRaw.replace(/^Model\/?/i, "");
+      const normalized = normalizeFolderPath(folderPath);
       if (!normalized) return true;
       if (!options?.allowZoneRoot && normalized.split("/").filter(Boolean).length <= 1) {
         showSaveNotification("failed");
@@ -1218,7 +1212,7 @@ export function AppShell() {
       const inFolder = (path: string) => path === normalized || path.startsWith(`${normalized}/`);
 
       const entitiesToDelete = modelEntities.filter((entity) => {
-        const rel = normalizeFolderPath(modelFolderPathFromRelPath(entity.relPath));
+        const rel = normalizeFolderPath(modelFolderPath(entity));
         return inFolder(rel);
       });
       const folderMetadataToDelete = folderEntities.filter((entry) => inFolder(normalizeFolderPath(entry.folderPath || "")));
@@ -1245,7 +1239,7 @@ export function AppShell() {
         const deletedRelPaths = new Set(entitiesToDelete.map((entity) => entity.relPath));
         setModelEntities((prev) =>
           prev.filter((entity) => {
-            const rel = normalizeFolderPath(modelFolderPathFromRelPath(entity.relPath));
+            const rel = normalizeFolderPath(modelFolderPath(entity));
             return !inFolder(rel);
           }),
         );
@@ -1336,10 +1330,10 @@ export function AppShell() {
             .forEach((entity) => updatedModelRelPaths.add(entity.relPath));
           await renameModelFolder(action.fromFolder, action.toFolder);
         } else if (action.kind === "deleteFolderTree") {
-          const normalized = normalizeFolderPath(action.folderPath.replace(/^Model\/?/i, ""));
+          const normalized = normalizeFolderPath(action.folderPath);
           modelEntities
             .filter((entity) => {
-              const rel = normalizeFolderPath(modelFolderPathFromRelPath(entity.relPath));
+              const rel = normalizeFolderPath(modelFolderPath(entity));
               return rel === normalized || rel.startsWith(`${normalized}/`);
             })
             .forEach((entity) => updatedModelRelPaths.add(entity.relPath));
@@ -1406,7 +1400,8 @@ export function AppShell() {
           try {
             await patchEntity(updatedLocator, updated.content as Record<string, unknown>, { save: false });
             hadMutation = true;
-          } catch {
+          } catch (error) {
+            if (!(error instanceof BackendApiError) || error.status !== 404) throw error;
             await createEntity(updatedLocator, updated.content as Record<string, unknown>, { save: false });
             hadMutation = true;
           }
@@ -1429,10 +1424,10 @@ export function AppShell() {
 
         if (previous?.content || pendingPatched?.previousContent) {
           const hasFolderSource = (folderRelPath: string) => {
-            const normalizedFolder = normalizeFolderPath(folderRelPath.replace(/^Model\//, ""));
+            const normalizedFolder = normalizeFolderPath(folderRelPath);
             if (!normalizedFolder) return false;
             const hasEntities = modelEntities.some((entity) => {
-              const entityFolder = normalizeFolderPath(modelFolderPathFromRelPath(entity.relPath));
+              const entityFolder = normalizeFolderPath(modelFolderPath(entity));
               return entityFolder === normalizedFolder || entityFolder.startsWith(`${normalizedFolder}/`);
             });
             if (hasEntities) return true;
@@ -1657,14 +1652,19 @@ export function AppShell() {
       if (!fromRelPath) return;
       const existing = modelEntities.find((m) => m.relPath === fromRelPath);
       if (!existing) return;
-      const fileName = fromRelPath.split("/").pop() || "";
-      const targetParts = ["Model", ...folderPath.split("/").filter(Boolean), fileName];
-      const toRelPath = targetParts.join("/");
+      const sourceLocator = existing.locator || modelLocatorFromRelPath(fromRelPath);
+      const targetLocator = `/modelEntities/${[normalizeFolderPath(folderPath), sourceLocator.split("/").pop()].filter(Boolean).join("/")}`;
+      const toRelPath = modelKeyFromLocator(targetLocator);
       if (toRelPath === fromRelPath) return;
       try {
-        await moveEntities(modelLocatorFromRelPath(fromRelPath), modelLocatorFromRelPath(toRelPath));
+        const [moved] = await moveEntities(sourceLocator, targetLocator);
         setModelEntities((prev) =>
-          prev.map((m) => (m.relPath === fromRelPath ? { ...m, relPath: toRelPath } : m)),
+          prev.map((m) => m.relPath === fromRelPath ? {
+            ...m,
+            relPath: toRelPath,
+            locator: locatorToClientString({ locator: moved?.locator }) || targetLocator,
+            content: (moved?.entity as ModelEntity["content"] | undefined) ?? m.content,
+          } : m),
         );
         setModelTabs((prev) =>
           prev.map((t) => (t.relPath === fromRelPath ? { ...t, relPath: toRelPath } : t)),
@@ -1759,11 +1759,29 @@ export function AppShell() {
   }, [flushPatchedBaseAutosave]);
   useEffect(() => {
     beforeLoad.current = async () => {
+      if (solutionSettingsOpen) throw new Error("Close Solution settings before opening another solution.");
       if (workspaceSnapshotRef.current.generatorRunning) throw new Error("Wait for generation to finish before opening another solution.");
       if (!await persistWorkspaceEdits()) throw new Error("Some changes are still unsaved. Save them before opening another solution.");
     };
     return () => { beforeLoad.current = null; };
-  }, [beforeLoad, persistWorkspaceEdits]);
+  }, [beforeLoad, persistWorkspaceEdits, solutionSettingsOpen]);
+  const saveSolutionSettings = async (settings: SolutionSettingsValues) => {
+    if (workspaceSnapshotRef.current.generatorRunning || workspaceSnapshotRef.current.solutionLoading) {
+      throw new Error("Wait for generation or solution loading to finish.");
+    }
+    if (!await persistWorkspaceEdits()) {
+      throw new Error("Some editor changes are still unsaved. Resolve them before saving solution settings.");
+    }
+    await requestBackendApi("/solution", { method: "PATCH", body: settings });
+    try {
+      const refreshed = await refreshSolution();
+      applyLoadedSolution(refreshed, { keepFolderSelection: refreshed.solution.modelPath === solution?.modelPath });
+      void refreshConnectorCatalog();
+      showSaveNotification("saved");
+    } catch (error) {
+      throw new Error(`Settings were saved, but the workspace could not be refreshed. ${(error as Error).message}`);
+    }
+  };
   const updateStatus = useDesktopUpdates(async () => {
     const snapshot = workspaceSnapshotRef.current;
     if (snapshot.generatorRunning || snapshot.solutionLoading) return { ok: false, reason: "Wait for generation or solution loading to finish." };
@@ -1774,7 +1792,7 @@ export function AppShell() {
     return { ok: true };
   });
   const handleReload = useCallback(async (force = false) => {
-    if (!solution && !force) return;
+    if (solutionSettingsOpen || (!solution && !force)) return;
     if (hasAnyDirty) {
       const proceed = await confirm({
         title: "Reload solution?",
@@ -1831,9 +1849,13 @@ export function AppShell() {
     } catch (err) {
       showAppError("Reload failed", (err as Error).message);
     }
-  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution]);
+  }, [applyLoadedSolution, confirm, hasAnyDirty, refreshSolution, showAppError, solution, solutionSettingsOpen]);
 
   useEffect(() => window.desktop?.solution?.onReload?.((force) => { void handleReload(force); }), [handleReload]);
+
+  useEffect(() => window.desktop?.solution?.onOpenSettings?.(() => {
+    if (solution && !solutionLoading && !newSolutionOpen) setSolutionSettingsOpen(true);
+  }), [newSolutionOpen, solution, solutionLoading]);
 
   const activeTabId =
     activeWorkTab?.startsWith("base:")
@@ -1876,7 +1898,7 @@ export function AppShell() {
       }
     };
     modelEntities.forEach((entity) => {
-      const rel = normalizeFolderPath(modelFolderPathFromRelPath(entity.relPath));
+      const rel = normalizeFolderPath(modelFolderPath(entity));
       addWithAncestors(rel);
     });
     folderEntities.forEach((entry) => {
@@ -1994,8 +2016,8 @@ export function AppShell() {
         const actionResult = await executePendingBaseActions([
           {
             kind: "renameFolder",
-            fromFolder: `Model/${currentFolderPath}`,
-            toFolder: `Model/${targetFolderPath}`,
+            fromFolder: currentFolderPath,
+            toFolder: targetFolderPath,
             sourceRelPath: effectiveRelPath,
             reason: "folderProperties",
           },
@@ -2157,7 +2179,7 @@ export function AppShell() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (appRootRef.current?.inert) return;
+      if (appRootRef.current?.inert || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -2179,7 +2201,7 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", handler);
   }, [handleDuplicate, handleDelete]);
 
-  const dialogOpen = serverDialog && (pickerOpen || (!solution && !newProjectOpen));
+  const dialogOpen = serverDialog && (pickerOpen || (!solution && !newSolutionOpen));
 
   return (
     <div
@@ -2211,12 +2233,18 @@ export function AppShell() {
           applyLoadedSolution({ modelEntities: model, baseEntities: base, folderEntities: folders }, { resetWorkspace: true });
         }}
       />
-      <NewProjectDialog
-        open={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
-        onCreated={handleProjectCreated}
-        defaultProjectRoot={projectRootHint}
+      <NewSolutionDialog
+        open={newSolutionOpen}
+        onClose={() => setNewSolutionOpen(false)}
+        onCreated={handleSolutionCreated}
       />
+      {solutionSettingsOpen && solution ? (
+        <SolutionSettingsDialog
+          solution={solution}
+          onClose={() => setSolutionSettingsOpen(false)}
+          onSave={saveSolutionSettings}
+        />
+      ) : null}
       <CreateModelEntityWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
@@ -2326,7 +2354,7 @@ export function AppShell() {
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((open) => !open)}
             onResizeStart={startResize}
-            onNew={() => setNewProjectOpen(true)}
+            onNew={() => setNewSolutionOpen(true)}
             onOpen={() => {
               void triggerSolutionSelect(false);
             }}
@@ -2541,7 +2569,9 @@ export function AppShell() {
                 onSelectTarget={setGeneratorTarget}
                 selectedLogLevel={generatorLogLevel}
                 onSelectLogLevel={setGeneratorLogLevel}
-                onRun={runGenerator}
+                onRun={async () => {
+                  if (await persistWorkspaceEdits()) await runGenerator();
+                }}
                 onClose={() => setActiveRunPanel(null)}
                 running={generatorRunning}
                 log={generatorLog}

@@ -12,7 +12,7 @@ describe("locator-utils", () => {
   });
 
   it("builds model folder subtree locators with a trailing slash", () => {
-    expect(modelFolderLocatorFromFolderPath("Model/Raw/Sales")).toBe("/modelEntities/Raw/Sales/");
+    expect(modelFolderLocatorFromFolderPath("Model/Raw/Sales")).toBe("/modelEntities/Model/Raw/Sales/");
     expect(modelFolderLocatorFromFolderPath("Raw/Sales")).toBe("/modelEntities/Raw/Sales/");
   });
 

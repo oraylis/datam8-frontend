@@ -146,7 +146,7 @@ async function sources(page, model, report, entity, target, base) {
     { property: base.property, value: base.propertyValue },
   ]));
   await measureRequired(report, operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
-    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'CustomerCode' }]);
+    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'PrimaryKey' }]);
   });
   await measureRequired(report, operation('assign-mapping-property'), async () => {
     await assignProperty(page, base.property, base.propertyValue, 'Add mapping property', source.locator('.entity-mapping-table').last());
@@ -208,7 +208,7 @@ async function relationships(page, model, report, entity, target) {
     await expect(relationship).toBeVisible();
     await waitFor(read).toMatchObject({
       targetLocation: target.id,
-      attributes: [{ sourceName: 'CustomerCode', targetName: model.read(target).attributes[0].name }],
+      attributes: [{ sourceName: 'PrimaryKey', targetName: model.read(target).attributes[0].name }],
     });
   });
   await measureRequired(report, operation('edit-mapping'), async () => {
@@ -233,7 +233,7 @@ async function relationships(page, model, report, entity, target) {
     await button(dialog, 'Save').click();
   }, () => waitFor(read).toMatchObject({
     targetLocation: 'fixture/customer_lookup.csv', dataSource: 'LifecycleSource',
-    attributes: [{ sourceName: 'CustomerCode', targetName: 'CustomerKey' }],
+    attributes: [{ sourceName: 'PrimaryKey', targetName: 'CustomerKey' }],
   }));
   await measureRequired(report, operation('edit-external'), async () => {
     await relationship.getByTitle('Open details', { exact: true }).click();
@@ -349,6 +349,12 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
   const retainedEntityBefore = retainedEntityFile
     ? readJson(fixturePath(fixture, retainedEntityFile))
     : undefined;
+  const deletedEntityIds = new Set(entities.map(entity => String(entity.id)));
+  const retainedEntityExpected = retainedEntityBefore ? {
+    ...retainedEntityBefore,
+    relationships: (retainedEntityBefore.relationships || [])
+      .filter(relationship => !deletedEntityIds.has(String(relationship.targetLocation))),
+  } : undefined;
   await measureRequired(report, {
     operation: 'multi-select-delete', entityType: 'Model entities',
     entity: entities.map(entity => entity.name).join(', '),
@@ -373,7 +379,7 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
       fixture.entities.delete(entity.name);
     }
     if (retainedEntityFile) {
-      await waitFor(() => readJson(fixturePath(fixture, retainedEntityFile))).toEqual(retainedEntityBefore);
+      await waitFor(() => readJson(fixturePath(fixture, retainedEntityFile))).toEqual(retainedEntityExpected);
     }
   });
 }

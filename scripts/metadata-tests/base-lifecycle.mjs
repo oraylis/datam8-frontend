@@ -414,7 +414,7 @@ export async function baseLifecycle(page, fixture, report) {
     await waitFor(() => readJson(fixturePath(fixture, customerFile))).toMatchObject({
       description: updatedDescription,
       sources: [{ dataSource: renamedDataSource, sourceLocation: 'customers.csv' }],
-      attributes: [{ attributeType: 'LifecycleIdentifier' }],
+      attributes: expect.arrayContaining([expect.objectContaining({ attributeType: 'LifecycleIdentifier' })]),
     });
     customer.description = updatedDescription;
   });

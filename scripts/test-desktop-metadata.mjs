@@ -7,7 +7,7 @@ import { expect } from '@playwright/test';
 import { backendPids, launchDesktopWorkspace, pinnedPython, selectSolutionFile } from './desktop-workspace-test-support.mjs';
 import { baseLifecycle, deleteLifecycleBaseItems } from './metadata-tests/base-lifecycle.mjs';
 import { assertPersistedModel, createMetadataFixture, entityFile, fixturePath, readJson, seedMetadataFixture, validateOnDisk } from './metadata-tests/fixture.mjs';
-import { deleteSelectedLifecycleEntities, modelLifecycle } from './metadata-tests/model-lifecycle.mjs';
+import { deleteLifecycleFolder, deleteSelectedLifecycleEntities, modelLifecycle } from './metadata-tests/model-lifecycle.mjs';
 import { preserveFailure } from './metadata-tests/measurements.mjs';
 import { interleavedEditorSaves, rapidEdits } from './metadata-tests/rapid-lifecycle.mjs';
 import { externalFileConflict } from './metadata-tests/persistence-safety.mjs';
@@ -177,6 +177,7 @@ async function deleteAfterPersistence() {
   if (!await deleteLifecycleBaseItems(page, fixture, report)) {
     throw new Error('Base item deletion failed; remaining items were retained.');
   }
+  if (fixture.lifecycleArchiveFolder) await deleteLifecycleFolder(page, fixture, report);
   await checkpoint('final-deletions');
   await validateOnDisk(fixture.solution);
 }

@@ -511,18 +511,35 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
     await checkInheritance();
   });
   moved.folder = renamedEntity.folder;
-  await model.move(moved, archive);
-  await model.remove(moved);
+  fixture.lifecycleArchiveFolder = renamed;
+  fixture.lifecycleArchiveEntity = moved;
+}
+
+export async function deleteLifecycleFolder(page, fixture, report) {
+  const folder = fixture.lifecycleArchiveFolder;
+  if (!folder) throw new Error('Lifecycle archive folder was not created; recursive delete cannot run.');
+  const entity = fixture.lifecycleArchiveEntity;
+  if (!entity) throw new Error('Lifecycle archive entity was not moved; recursive delete cannot run.');
+  const core = page.locator('.tree--model').getByRole('button', { name: 'Core', exact: true });
+  const folderMetadataFile = folderMetadata(folder);
+  const childMetadataFile = childFile(folder);
+  const movedEntityFile = entityFile(entity);
   await modelNavigation(page);
   if (await core.locator('.chevron--open').count() === 0) await core.locator('.chevron').click();
-  await measureRequired(report, operation('delete', renamed, [folderMetadata(renamed), childFile(renamed)]), async () => {
-    await folderMenu(page, renamed, 'Delete Folder');
+  await measureRequired(report, {
+    operation: 'delete', entityType: 'Folder', entity: folder,
+    files: [folderMetadataFile, childMetadataFile, movedEntityFile],
+  }, async () => {
+    await folderMenu(page, folder, 'Delete Folder');
     await button(page.getByRole('dialog', { name: 'Delete folder?' }), 'Delete').click();
   }, async () => {
-    await waitFor(() => fs.existsSync(absolute(renamed))).toBe(false);
-    await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(renamed)))).toBe(false);
-    await expect(button(page.locator('.tree--model'), renamed)).toHaveCount(0);
+    await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, childMetadataFile))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, movedEntityFile))).toBe(false);
+    await expect(button(page.locator('.tree--model'), path.posix.basename(folder))).toHaveCount(0);
   });
+  fixture.lifecycleArchiveFolder = undefined;
+  fixture.lifecycleArchiveEntity = undefined;
 }
 
 async function sharedFunction(page, fixture, model, report, entity) {

@@ -9,6 +9,7 @@ import {
 
 const folderMetadata = name => 'Model/Core/' + name + '/.properties.json';
 const childFolderMetadata = name => 'Model/Core/' + name + '/Nested/.properties.json';
+const absoluteFolderMetadata = (fixture, name) => fixturePath(fixture, folderMetadata(name));
 
 async function attributes(page, model, report, entity, base) {
   const operation = name => ({ ...model.descriptor(name, entity), entityType: 'Attribute' });
@@ -411,8 +412,7 @@ async function importLocalCsv(page, fixture, report) {
 async function folderLifecycle(page, fixture, model, report, entity, base) {
   const folder = 'LifecycleFolder';
   const folderPath = 'Core/' + folder;
-  const absolute = name => fixturePath(fixture, folderMetadata(name));
-  const read = name => readJson(absolute(name)).folders[0];
+  const read = name => readJson(absoluteFolderMetadata(fixture, name)).folders[0];
   const operation = (operation, name = folder, files = [folderMetadata(name)]) => ({
     operation, entityType: 'Folder', entity: name, files,
   });
@@ -498,7 +498,7 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
       dataProduct: 'LifecycleProduct', dataModule: 'LifecycleProductModule',
       properties: [{ property: base.property, value: base.propertyValue }],
     });
-    await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
+    await waitFor(() => fs.existsSync(absoluteFolderMetadata(fixture, folder))).toBe(false);
     await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(folder)))).toBe(false);
     await waitFor(() => fs.existsSync(fixturePath(fixture, entityFile(moved)))).toBe(false);
     const nestedMetadata = fixturePath(fixture, childFile(renamed));
@@ -536,7 +536,7 @@ export async function deleteLifecycleFolder(page, fixture, report) {
     await folderMenu(page, folder, 'Delete Folder');
     await button(page.getByRole('dialog', { name: 'Delete folder?' }), 'Delete').click();
   }, async () => {
-    await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
+    await waitFor(() => fs.existsSync(absoluteFolderMetadata(fixture, folder))).toBe(false);
     await waitFor(() => fs.existsSync(fixturePath(fixture, childMetadataFile))).toBe(false);
     await waitFor(() => fs.existsSync(fixturePath(fixture, movedEntityFile))).toBe(false);
     await expect(button(page.locator('.tree--model'), path.posix.basename(folder))).toHaveCount(0);

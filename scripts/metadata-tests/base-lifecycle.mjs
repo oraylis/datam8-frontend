@@ -204,9 +204,9 @@ export async function baseLifecycle(page, fixture, report) {
         await row(page, display).click();
         await choose(page, editor.getByRole('combobox').nth(0), 'text');
         await choose(page, editor.getByRole('combobox').nth(1), 'Physical');
-        await field(editor, 'Default Length').fill('64');
-        await field(editor, 'Default Precision').fill('12');
-        await field(editor, 'Default Scale').fill('3');
+        await editor.getByText('Default Length', { exact: true }).locator('..').locator('input[type="number"]').fill('64');
+        await editor.getByText('Default Precision', { exact: true }).locator('..').locator('input[type="number"]').fill('12');
+        await editor.getByText('Default Scale', { exact: true }).locator('..').locator('input[type="number"]').fill('3');
         await editor.getByRole('checkbox', { name: 'Can Be in Relation' }).check();
         await editor.getByRole('checkbox', { name: 'Is Default Property' }).check();
       }, () => waitFor(() => item(renamed)).toMatchObject({

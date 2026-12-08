@@ -122,9 +122,11 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   if (saved) entity.description = last;
 
   const modelFile = fixturePath(fixture, entityFile(entity));
+  const customer = fixture.entities.get('Customer');
   let previousSnapshot = '';
-  let stableSnapshots = 0;
-  try {
+  const waitForStableSaves = async () => {
+    let stableSnapshots = 0;
+    previousSnapshot = '';
     await expect.poll(async () => {
       const unsaved = await page.evaluate(async () => {
         const response = await fetch(window.desktop.apiBase + '/model/unsaved');
@@ -137,13 +139,17 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
       return savesInFlight.size === 0 && unsaved.count === 0 && stableSnapshots >= 2;
     }, { timeout: 15_000, intervals: [100, 200, 300, 500] }).toBe(true);
     await expect(page.locator('.worktab__dot')).toHaveCount(0);
+  };
+  try {
+    await waitForStableSaves();
+    await selectModel(page, customer.name);
+    await waitForStableSaves();
   } finally {
     page.off('request', trackSave);
     page.off('requestfinished', settleSave);
     page.off('requestfailed', settleSave);
   }
 
-  const customer = fixture.entities.get('Customer');
   const functionFile = 'Model/' + customer.folder + '/MetadataRapid.py';
   const renamedFunction = 'Model/' + customer.folder + '/MetadataRapidRenamed.py';
   const renamedEntity = { ...customer, name: 'MetadataRapidCustomer' };

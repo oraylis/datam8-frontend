@@ -534,12 +534,20 @@ export async function modelLifecycle(page, fixture, model, report) {
         await model.update(related, 'Related lifecycle entity', 'Related lifecycle entity');
         await selectModel(page, related.name);
         await button(page, 'Attributes').click();
-        await button(page, 'Add Attribute').click();
-        const rows = attributeRows(page);
-        const name = rows.last().locator('input').first();
-        await fillAndBlur(name, 'Name');
-        await choose(page, rows.last().getByRole('combobox').first(), 'text');
-        await waitFor(() => model.read(related).attributes.map(attribute => attribute.name)).toEqual(['PrimaryKey', 'Name']);
+          const rows = attributeRows(page);
+          await measureRequired(report, {
+            ...model.descriptor('create-related-attribute', related), entityType: 'Attribute',
+          }, async () => {
+            await button(page, 'Add Attribute').click();
+            const added = rows.last();
+            await fillAndBlur(added.locator('input').first(), 'Name');
+            await choose(page, added.getByRole('combobox').first(), 'text');
+          }, async () => {
+            await waitFor(() => model.read(related).attributes.map(attribute => attribute.name))
+              .toEqual(['PrimaryKey', 'Name']);
+            await waitFor(() => readJson(fixturePath(fixture, entityFile(related))).attributes.map(attribute => attribute.name))
+              .toEqual(['PrimaryKey', 'Name']);
+          });
       }
     }
   } catch (error) {

@@ -155,8 +155,6 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
   const renamedEntity = { ...customer, name: 'MetadataRapidCustomer' };
   const draftCode = '# Updated while renaming the transformation' + '\n';
   const entityCode = '# Updated just before the entity rename' + '\n';
-  await selectModel(page, customer.name);
-  await button(page, 'Transformations').click();
   const steps = page.locator('.entity-transformations-table .value-row');
   const step = steps.last();
   const stepName = step.locator('input').first();
@@ -165,6 +163,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     ...model.descriptor('prepare-function', customer, [entityFile(customer), functionFile]),
     entityType: 'Function',
   }, async () => {
+    await button(page, 'Transformations').click();
     await button(page, 'Add Step').click();
     await fillAndBlur(stepName, 'MetadataRapid');
     await choose(page, step.getByRole('combobox'), 'function');

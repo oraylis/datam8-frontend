@@ -300,7 +300,7 @@ async function moveSelectedEntities(page, fixture, report, entities, targetFolde
       await button(page.locator('.tree--model'), entity.name).click({ modifiers: ['Control'] });
     }
     await button(tree, entities.at(-1).name).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Move to...', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Move to/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Move entities', exact: true });
     await dialog.getByPlaceholder('No folder selected').fill(targetFolder);
     await button(dialog, 'Move').click();
@@ -331,7 +331,7 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
       await button(tree, entity.name).click({ modifiers: ['Control'] });
     }
     await button(tree, entities.at(-1).name).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Delete/ }).click();
     const dialog = page.getByRole('dialog', { name: new RegExp('Delete ' + entities.length + ' entities') });
     await button(dialog, 'Delete').click();
   }, async () => {

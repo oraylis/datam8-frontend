@@ -30,7 +30,20 @@ export function createMetadataFixture(temp) {
 
 export function seedMetadataFixture(fixture) {
   const { root, baseRoot, modelRoot, entities, folderIds } = fixture;
-  const original = readJson(path.resolve(import.meta.dirname, '../fixtures/job_solution/Model/Core/Customer.json'));
+  const original = {
+    parameters: [],
+    sources: [],
+    relationships: [],
+    transformations: [],
+  };
+  const originalAttribute = {
+    ordinalNumber: 1,
+    attributeType: 'ID',
+    dataType: { type: 'int', nullable: false },
+    isBusinessKey: true,
+    history: 'SCD0',
+    dateAdded: '2026-01-01T00:00:00Z',
+  };
   fs.mkdirSync(baseRoot, { recursive: true });
   fs.mkdirSync(modelRoot, { recursive: true });
   for (const [file, type, items] of [
@@ -105,7 +118,7 @@ export function seedMetadataFixture(fixture) {
       ...(definition.transformations ? { transformations: definition.transformations } : {}),
       ...(definition.properties ? { properties: definition.properties } : {}),
       attributes: definition.attributes.map((attributeName, i) => ({
-        ...original.attributes[0],
+        ...originalAttribute,
         ordinalNumber: i + 1,
         name: attributeName,
         ...(attributeName === 'Email' ? { dataType: { type: 'text', nullable: true } } : {}),

@@ -47,7 +47,9 @@ async function attributes(page, model, report, entity, base) {
     { property: base.property, value: base.propertyValue },
   ]));
   await measure(operation('remove-property'), async () => {
-    await added.getByLabel('Remove ' + base.property, { exact: true }).click({ force: true });
+    const remove = added.getByLabel('Remove ' + base.property, { exact: true });
+    await remove.focus();
+    await remove.press('Enter');
   }, async () => {
     await waitFor(() => model.read(entity).attributes[1]?.properties?.length ?? 0).toBe(0);
     await expect(added.getByLabel('Remove ' + base.property, { exact: true })).toHaveCount(0);
@@ -434,7 +436,7 @@ async function folderLifecycle(page, fixture, model, report, entity, base) {
     await choose(page, product, 'LifecycleProduct');
     await choose(page, module, 'LifecycleProductModule');
   }, () => waitFor(() => read(folder)).toMatchObject({
-    dataProduct: base.dataProduct, dataModule: base.dataModule,
+    dataProduct: 'LifecycleProduct', dataModule: 'LifecycleProductModule',
   }));
 
   const child = 'Nested';

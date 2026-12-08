@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { endpoint, operationTiming, preserveFailure, stats } from './measurements.mjs';
-import { randomFromSeed } from './stress.mjs';
 import { modelActions } from './ui.mjs';
 
 test('model action descriptors distinguish the entity from the new values', () => {
@@ -14,11 +13,10 @@ test('model action descriptors distinguish the entity from the new values', () =
   assert.deepEqual(descriptor('update', entity).files, ['Model/Core/Primary/Customer.json']);
 });
 
-test('statistics discard unmeasured values and report median and sample percentiles', () => {
-  assert.deepEqual(stats([10, 4, NaN, 1, null, 2]), [4, 1, 10, 3, 10, '—']);
-  assert.deepEqual(stats([2, 1, 10]), [3, 1, 10, 2, 10, '—']);
-  assert.deepEqual(stats([undefined, null]), [0, '—', '—', '—', '—', '—']);
-  assert.deepEqual(stats(Array.from({ length: 100 }, (_, index) => index + 1)), [100, 1, 100, 50.5, 95, 99]);
+test('statistics discard unmeasured values and report compact sample counts', () => {
+  assert.deepEqual(stats([10, 4, NaN, 1, null, 2]), [4, 1, 10, 3]);
+  assert.deepEqual(stats([2, 1, 10]), [3, 1, 10, 2]);
+  assert.deepEqual(stats([undefined, null]), [0, '—', '—', '—']);
 });
 
 test('request names group locators and distinguish entity, save and function endpoints', () => {
@@ -56,14 +54,4 @@ test('diagnostic failures leave the original failure available', () => {
   assert.equal(preserveFailure(failure, secondary, diagnostics, 'report'), failure);
   assert.deepEqual(diagnostics, [{ phase: 'report', message: 'report failed' }]);
   assert.equal(preserveFailure(undefined, secondary, diagnostics, 'report'), secondary);
-});
-
-test('a zero seed has a reproducible usable sequence', () => {
-  const generate = seed => {
-    const random = randomFromSeed(seed);
-    return Array.from({ length: 20 }, () => random(10));
-  };
-  assert.deepEqual(generate(0), generate(0));
-  assert.notDeepEqual(generate(0), generate(1));
-  assert.ok(generate(0).every(value => value >= 0 && value < 10));
 });

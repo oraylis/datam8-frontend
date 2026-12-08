@@ -50,7 +50,12 @@ async function backendMemoryKiB(pids) {
 }
 
 export function createReport(directory, configuration, fixture, started) {
-  const roots = { '': fixture.root, 'external-output/': fixture.externalOutput };
+  const roots = {
+    '': fixture.root,
+    'Base/': fixture.baseRoot,
+    'Model/': fixture.modelRoot,
+    'external-output/': fixture.externalOutput,
+  };
   const operations = [];
   const runErrors = [];
   const memory = [];
@@ -214,11 +219,10 @@ export function createReport(directory, configuration, fixture, started) {
     operations.push(row);
     const eventIndex = events.length;
     active = row;
-    let result;
     try {
-      result = await action();
+      await action();
       row.uiEnded = performance.now();
-      await verify(result);
+      await verify();
       await expect.poll(() => [...requests.values()].some(entry => entry.operation === row), { timeout: 30_000 }).toBe(false);
       const persistenceEnd = row.persistenceConfirmedAt ??
         row.requests.filter(isPersistenceRequest).at(-1)?.ended ?? row.uiEnded;
@@ -228,14 +232,21 @@ export function createReport(directory, configuration, fixture, started) {
       const after = fileStamps(roots);
       row.changedFiles = changedFiles(previousFiles, after);
       previousFiles = after;
-      expect(row.changedFiles.filter(file => !files.includes(file)), 'Unexpected files changed').toEqual([]);
+      if (!diagnostic) {
+        expect(row.changedFiles.filter(file => !files.includes(file)), 'Unexpected files changed').toEqual([]);
+      }
       for (const file of row.changedFiles) {
         if (after.has(file)) hashes.set(file, hash(file));
         else hashes.delete(file);
       }
       row.status = 'passed';
-      return result;
+      return true;
     } catch (error) {
+      try {
+        await expect.poll(() => [...requests.values()].some(entry => entry.operation === row), { timeout: 30_000 }).toBe(false);
+      } catch (settleError) {
+        events.push({ type: 'settle-error', message: redact(settleError.message) });
+      }
       try {
         const after = fileStamps(roots);
         row.changedFiles ??= changedFiles(previousFiles, after);
@@ -247,8 +258,8 @@ export function createReport(directory, configuration, fixture, started) {
       }
       row.error = redact(error.message);
       row.status = 'failed';
-      runErrors.push('Seed ' + configuration.seed + ', operation ' + row.index + ' (' + operation + ' ' + entityType + ' ' + entity + '): ' + row.error);
-      return undefined;
+      runErrors.push('Operation ' + row.index + ' (' + operation + ' ' + entityType + ' ' + entity + '): ' + row.error);
+      return false;
     } finally {
       active = undefined;
       row.uiEnded ??= performance.now();
@@ -271,13 +282,12 @@ export function createReport(directory, configuration, fixture, started) {
       ? failedOperations.length + ' of ' + measurements.length + ' measured operations failed.' : null;
     const durationMs = round(performance.now() - started);
     const json = (file, value) => fs.writeFileSync(path.join(directory, file), redact(JSON.stringify(value, null, 2)) + '\n');
-    const { operations: requestedOperations, ...run } = configuration;
     json('measurements.json', {
-      ...run, requestedOperations, durationMs, error, runErrors: runErrors.map(redact), memory,
+      ...configuration, durationMs, error, runErrors: runErrors.map(redact), memory,
       operations: measurements, events, expectedEvents, diagnostics,
     });
     fs.writeFileSync(path.join(directory, 'operations.jsonl'), measurements.map(row => redact(JSON.stringify({
-      seed: configuration.seed, index: row.index, operation: row.operation, entityType: row.entityType,
+      index: row.index, operation: row.operation, entityType: row.entityType,
       entity: row.entity, details: row.details, steps: row.steps, status: row.status, error: row.error,
     }))).join('\n') + '\n');
     json('renderer.log.json', frontend);
@@ -290,18 +300,20 @@ export function createReport(directory, configuration, fixture, started) {
       ...request, modelEntities: row.modelEntities,
     }))), request => request.method + ' ' + request.endpoint + ' / ' + request.modelEntities);
     const summary = [
-      '# Desktop metadata ' + configuration.mode,
+      '# Desktop metadata ' + configuration.suite,
       '',
-      '**' + (error ? 'Failed' : 'Passed') + '** · ' + configuration.profile + ' · seed ' + configuration.seed +
-        ' · ' + measurements.filter(row => row.status === 'passed').length + '/' + measurements.length + ' operations passed · ' + durationMs + ' ms',
+      '**' + (error ? 'Failed' : 'Passed') + '** · ' + configuration.initialModelEntities +
+        ' sales entities · ' + measurements.filter(row => row.status === 'passed').length + '/' + measurements.length +
+        ' operations passed · ' + durationMs + ' ms',
       '',
-      '**Frontend:** ' + configuration.runtime.frontend + ' · **Generator:** ' + configuration.runtime.generator,
+      '**Frontend:** ' + configuration.runtime.frontend + ' · **Generator:** ' + configuration.runtime.generator +
+        ' · **Model schema:** ' + configuration.runtime.model,
       '',
       '**Runtime:** ' + configuration.runtime.platform + ' ' + configuration.runtime.arch + ' · Node ' +
         configuration.runtime.node + ' · Python ' + configuration.runtime.python + ' · Electron ' + configuration.runtime.electron,
       '',
-      '| Entity / operation / model size | Timing | Samples | Min (ms) | Max (ms) | Median (ms) | P95 (ms) | P99 (ms) | Failures |',
-      '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Entity / operation / model size | Timing | Samples | Min (ms) | Max (ms) | Median (ms) | Failures |',
+      '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
       ...[...grouped].flatMap(([key, rows]) => {
         const failed = round(rows.filter(row => row.status === 'failed').length * 100 / rows.length) + '%';
         const samples = [
@@ -317,14 +329,14 @@ export function createReport(directory, configuration, fixture, started) {
       '',
       '## API measurements',
       '',
-      '| Method / endpoint / model size | Samples | Min (ms) | Max (ms) | Median (ms) | P95 (ms) | P99 (ms) | Failures |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Method / endpoint / model size | Samples | Min (ms) | Max (ms) | Median (ms) | Failures |',
+      '| --- | ---: | ---: | ---: | ---: | ---: |',
       ...[...byRequest].map(([key, rows]) => '| ' + [
         key, ...stats(rows.map(row => row.apiDurationMs)),
         round(rows.filter(row => row.failure || row.status >= 400).length * 100 / rows.length) + '%',
       ].join(' | ') + ' |'),
       '',
-      'Expected backend errors: ' + expectedEvents.length + '. Controlled failure and delay scenarios are listed in measurements.json.',
+      'Expected backend conflicts: ' + expectedEvents.length + '.',
       '',
       'The measurements include observed browser input, API timing and persistence acknowledgements. Verification, changed files and memory samples are in measurements.json.',
       ...(error ? ['', runError ? 'Run ended with an error. See measurements.json for details.' :

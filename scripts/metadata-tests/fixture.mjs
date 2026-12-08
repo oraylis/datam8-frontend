@@ -4,14 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect } from '@playwright/test';
-import { desktopFixture } from '../desktop-fixture.mjs';
 import { pinnedPython } from '../desktop-workspace-test-support.mjs';
-
-export const profiles = {
-  small: { entities: 20, attributes: 15, operations: 100 },
-  medium: { entities: 200, attributes: 30, operations: 500 },
-  large: { entities: 1_000, attributes: 50, operations: 2_000 },
-};
 
 export const primary = 'Core/Primary';
 export const archive = 'Core/Archive';
@@ -25,13 +18,21 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-export function createMetadataFixture(temp, profile) {
-  const solution = desktopFixture(temp, 'Metadata');
-  const root = path.dirname(solution);
-  const externalOutput = path.join(temp, 'External output');
-  const original = readJson(path.join(root, 'Model/Core/Customer.json'));
-  fs.unlinkSync(path.join(root, 'Model/Core/Customer.json'));
+export function createMetadataFixture(temp) {
+  const root = path.join(temp, 'SalesSolution');
+  fs.mkdirSync(root, { recursive: true });
+  const solution = path.join(root, 'SalesSolution.dm8s');
+  const baseRoot = path.resolve(root, '../Sales Base');
+  const modelRoot = path.resolve(root, '../Sales Model');
+  const externalOutput = path.resolve(root, '../Sales Output');
+  return { solution, root, baseRoot, modelRoot, externalOutput, entities: new Map(), folderIds: new Map() };
+}
 
+export function seedMetadataFixture(fixture) {
+  const { root, baseRoot, modelRoot, entities, folderIds } = fixture;
+  const original = readJson(path.resolve(import.meta.dirname, '../fixtures/job_solution/Model/Core/Customer.json'));
+  fs.mkdirSync(baseRoot, { recursive: true });
+  fs.mkdirSync(modelRoot, { recursive: true });
   for (const [file, type, items] of [
     ['Zones', 'zones', [{ name: 'Core', targetName: 'core', displayName: 'Core', localFolderName: 'Core' }]],
     ['AttributeTypes', 'attributeTypes', [
@@ -51,7 +52,7 @@ export function createMetadataFixture(temp, profile) {
     }]],
     ['DataSources', 'dataSources', [{ name: 'FixtureSource', type: 'FixtureSourceType', extendedProperties: {} }]],
     ['DataProducts', 'dataProducts', [{
-      name: 'FixtureProduct', dataModules: [{ name: 'FixtureModule' }],
+      name: 'Sales', dataModules: [{ name: 'SalesModule' }],
     }]],
     ['Properties', 'properties', [{
       name: 'Tier', displayName: 'Tier', scopes: [{ type: 'folder' }, { type: 'entity' }],
@@ -61,56 +62,61 @@ export function createMetadataFixture(temp, profile) {
       { property: 'Tier', name: 'Gold', displayName: 'Gold' },
     ]],
   ]) {
-    writeJson(path.join(root, 'Base', file + '.json'), { type, [type]: items });
+    writeJson(path.join(baseRoot, file + '.json'), { type, [type]: items });
   }
 
-  const folderIds = new Map();
   for (const [index, folder] of [primary, archive].entries()) {
-    const id = profile.entities + index + 1;
+    const id = 101 + index;
     folderIds.set(folder, id);
-    writeJson(path.join(root, 'Model', folder, '.properties.json'), {
+    writeJson(path.join(modelRoot, folder, '.properties.json'), {
       type: 'folders',
       folders: [{
         id,
         name: path.posix.basename(folder),
-        dataProduct: 'FixtureProduct',
-        dataModule: 'FixtureModule',
+        dataProduct: 'Sales',
+        dataModule: 'SalesModule',
       }],
     });
   }
 
-  fs.writeFileSync(path.join(root, 'Model', primary, 'shared.py'), '# Synthetic shared transformation' + '\n');
-  const entities = new Map();
-  for (let index = 0; index < profile.entities; index++) {
-    const name = index === 0 ? 'Customer' : 'Fixture' + String(index).padStart(4, '0');
-    const folder = index % 2 === 0 ? primary : archive;
-    const entity = { id: index + 1, name, folder, displayName: name, description: 'Synthetic ' + name };
+  const sharedCode = '# Shared sales transformation' + '\n';
+  fs.writeFileSync(path.join(modelRoot, primary, 'shared.py'), sharedCode);
+  const definitions = [
+    { id: 1, name: 'Customer', folder: primary, attributes: ['CustomerId', 'Name', 'Email'], transformations: [
+      { stepNo: 1, name: 'Shared1', kind: 'function', function: { source: 'shared.py' } },
+      { stepNo: 2, name: 'Shared2', kind: 'function', function: { source: 'shared.py' } },
+    ] },
+    { id: 2, name: 'Order', folder: primary, attributes: ['OrderId', 'CustomerId', 'OrderDate'], properties: [{ property: 'Tier', value: 'Silver' }] },
+    { id: 3, name: 'Product', folder: archive, attributes: ['ProductId', 'Name', 'Price'], legacyType: true },
+    { id: 4, name: 'OrderItem', folder: primary, attributes: ['OrderItemId', 'OrderId', 'ProductId', 'Quantity'], transformations: [
+      { stepNo: 1, name: 'SharedPeer', kind: 'function', function: { source: 'shared.py' } },
+    ] },
+  ];
+  for (const definition of definitions) {
+    const { id, name, folder } = definition;
+    const entity = { id, name, folder, displayName: name, description: 'Sales ' + name };
     entities.set(name, entity);
-    writeJson(path.join(root, entityFile(entity)), {
+    writeJson(path.join(modelRoot, folder, name + '.json'), {
       ...original,
-      id: entity.id,
+      id,
       name,
       displayName: name,
       description: entity.description,
-      ...(index === 0 ? {
-        transformations: [1, 2].map(stepNo => ({
-          stepNo, name: 'Shared' + stepNo, kind: 'function', function: { source: 'shared.py' },
-        })),
-      } : {}),
-      ...(index === 4 ? { transformations: [
-        { stepNo: 1, name: 'SharedPeer', kind: 'function', function: { source: 'shared.py' } },
-      ] } : {}),
-      ...(index === 2 ? { properties: [{ property: 'Tier', value: 'Silver' }] } : {}),
-      attributes: Array.from({ length: profile.attributes }, (_, i) => ({
+      ...(definition.transformations ? { transformations: definition.transformations } : {}),
+      ...(definition.properties ? { properties: definition.properties } : {}),
+      attributes: definition.attributes.map((attributeName, i) => ({
         ...original.attributes[0],
         ordinalNumber: i + 1,
-        name: 'Column' + String(i + 1).padStart(3, '0'),
-        ...(index === 3 && i === 0 ? { dataType: { type: 'LegacyInteger', nullable: false } } : {}),
+        name: attributeName,
+        ...(attributeName === 'Email' ? { dataType: { type: 'text', nullable: true } } : {}),
+        ...(definition.legacyType && i === 0 ? { dataType: { type: 'LegacyInteger', nullable: false } } : {}),
       })),
     });
   }
 
-  fs.appendFileSync(path.join(root, 'Generate/test/__modules/payloads.py'), [
+  const payloads = path.join(root, 'generate/test/__modules/payloads.py');
+  fs.mkdirSync(path.dirname(payloads), { recursive: true });
+  fs.writeFileSync(payloads, [
     '',
     '@register_payload("hello.jinja2", order=2)',
     'def persisted_customer(model, _cache):',
@@ -118,11 +124,14 @@ export function createMetadataFixture(temp, profile) {
     '    return [BasePayload(data={"message": entity.description}, output_path=Path("customer-description.txt"))]',
     '',
   ].join('\n'));
-  const descriptor = readJson(solution);
-  descriptor.generatorTargets[0].outputPath = externalOutput;
-  descriptor.generatorTargets.push({ name: 'secondary', sourcePath: 'Generate/test', outputPath: 'Output/secondary' });
-  writeJson(solution, descriptor);
-  return { solution, root, externalOutput, entities, folderIds };
+  return fixture;
+}
+
+export function fixturePath(fixture, file) {
+  if (file.startsWith('Base/')) return path.join(fixture.baseRoot, file.slice('Base/'.length));
+  if (file.startsWith('Model/')) return path.join(fixture.modelRoot, file.slice('Model/'.length));
+  if (file.startsWith('external-output/')) return path.join(fixture.externalOutput, file.slice('external-output/'.length));
+  return path.join(fixture.root, file);
 }
 
 export const entityFile = ({ folder, name }) => 'Model/' + folder + '/' + name + '.json';
@@ -148,7 +157,7 @@ export async function assertPersistedModel(page, fixture) {
   });
   expect(result.unsaved).toEqual({ count: 0, changed: [], deleted: [] });
 
-  const files = filesIn(fixture.root, 'Model');
+  const files = filesIn(fixture.modelRoot).map(file => 'Model/' + file.replaceAll(path.sep, '/'));
   const expected = [...fixture.entities.values()].map(entityFile);
   expect(files.filter(file => file.endsWith('.json') && !file.endsWith('/.properties.json')).sort()).toEqual(expected.sort());
   expect(result.model.model_entities).toHaveLength(expected.length);
@@ -184,7 +193,7 @@ export async function assertPersistedModel(page, fixture) {
   }
   const referencedPython = [];
   for (const expected of fixture.entities.values()) {
-    const file = path.join(fixture.root, entityFile(expected));
+    const file = fixturePath(fixture, entityFile(expected));
     const disk = readJson(file);
     const backend = byName.get(expected.name);
     expect(disk).toMatchObject({
@@ -232,7 +241,7 @@ export async function assertPersistedModel(page, fixture) {
     const knownId = fixture.folderIds.get(folder);
     if (knownId !== undefined) expect(entity.id, 'Folder ID for ' + folder).toBe(knownId);
     const file = 'Model/' + folder + '/.properties.json';
-    const diskPath = path.join(fixture.root, file);
+    const diskPath = fixturePath(fixture, file);
     if (fs.existsSync(diskPath)) {
       const disk = readJson(diskPath);
       expect(disk.folders).toEqual(expect.arrayContaining([expect.objectContaining({ id: entity.id })]));
@@ -245,7 +254,13 @@ export async function assertPersistedModel(page, fixture) {
   for (const [folder, id] of fixture.folderIds) expect(persistedFolders.get(folder), 'Folder ID for ' + folder).toBe(id);
   expect(files.filter(file => file.endsWith('/.properties.json')).sort()).toEqual(folderFiles.sort());
   expect(files.filter(file => file.endsWith('.py')).sort()).toEqual([...new Set(referencedPython)].sort());
-  expect(filesIn(fixture.root).filter(file => /(?:journal|\.tmp$|\.bak$)/i.test(file))).toEqual([]);
+  const allFiles = [
+    ...filesIn(fixture.root),
+    ...filesIn(fixture.baseRoot),
+    ...filesIn(fixture.modelRoot),
+    ...filesIn(fixture.externalOutput),
+  ];
+  expect(allFiles.filter(file => /(?:journal|\.tmp$|\.bak$)/i.test(file))).toEqual([]);
 }
 
 export async function validateOnDisk(solution) {

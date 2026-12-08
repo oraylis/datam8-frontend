@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { archive, entityFile, primary, readJson } from './fixture.mjs';
+import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
 import {
   assignProperty, button, choose, field, fillAndBlur, folderMenu,
   modelNavigation, selectFolder, selectModel, waitFor,
@@ -69,10 +69,10 @@ async function sources(page, model, report, entity, target) {
     await waitFor(() => read()?.sourceLocation).toBe(target.id);
   });
   await report.measure(operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
-    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'Column001', targetName: 'PrimaryKey' }]);
+    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'PrimaryKey' }]);
   });
-  await report.measure(operation('edit-mapping'), () => choose(page, source.locator('.entity-mapping-table').getByRole('combobox').first(), 'Column002'), async () => {
-    await waitFor(() => read()?.mapping[0]?.sourceName).toBe('Column002');
+  await report.measure(operation('edit-mapping'), () => choose(page, source.locator('.entity-mapping-table').getByRole('combobox').first(), 'Name'), async () => {
+    await waitFor(() => read()?.mapping[0]?.sourceName).toBe('Name');
   });
   await report.measure(operation('remove-mapping'), () => source.getByTitle('Remove mapping', { exact: true }).click(), async () => {
     await waitFor(() => read()?.mapping?.length ?? 0).toBe(0);
@@ -118,15 +118,15 @@ async function relationships(page, model, report, entity, target) {
     await button(dialog, 'Save').click();
   }, async () => {
     await expect(relationship).toBeVisible();
-    await waitFor(read).toMatchObject({ targetLocation: target.id, attributes: [{ sourceName: 'PrimaryKey', targetName: 'Column001' }] });
+    await waitFor(read).toMatchObject({ targetLocation: target.id, attributes: [{ sourceName: 'PrimaryKey', targetName: target.attributes[0].name }] });
   });
   await report.measure(operation('edit-mapping'), async () => {
     await relationship.getByTitle('Open details', { exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Internal Relationship' });
-    await choose(page, dialog.locator('.entity-mapping-table').getByRole('combobox').nth(1), 'Column002');
+    await choose(page, dialog.locator('.entity-mapping-table').getByRole('combobox').nth(1), 'Name');
     await button(dialog, 'Save').click();
   }, async () => {
-    await waitFor(() => read()?.attributes[0]?.targetName).toBe('Column002');
+    await waitFor(() => read()?.attributes[0]?.targetName).toBe('Name');
   });
   await report.measure(operation('delete'), () => relationship.getByTitle('Remove relationship', { exact: true }).click(), async () => {
     await waitFor(() => model.read(entity).relationships).toEqual([]);
@@ -160,7 +160,7 @@ async function transformations(page, fixture, model, report, entity) {
   const stepName = step.locator('.table-row input');
   const names = () => model.read(entity).transformations.map(entry => entry.name);
   const python = name => 'Model/' + entity.folder + '/' + name + '.py';
-  const file = name => path.join(fixture.root, python(name));
+  const file = name => fixturePath(fixture, python(name));
   const operation = (name, ...paths) => ({
     ...model.descriptor(name, entity, [entityFile(entity), ...paths]),
     entityType: paths.length ? 'Function' : 'Transformation',
@@ -204,10 +204,10 @@ async function transformations(page, fixture, model, report, entity) {
   const sourceAfterMove = 'Model/' + archive + '/NormalizeRenamed.py';
   const originalFolder = entity.folder;
   await model.move(entity, archive, [sourceBeforeMove, sourceAfterMove]);
-  expect(fs.readFileSync(path.join(fixture.root, sourceAfterMove), 'utf8')).toBe(code);
-  expect(fs.existsSync(path.join(fixture.root, sourceBeforeMove))).toBe(false);
+  expect(fs.readFileSync(fixturePath(fixture, sourceAfterMove), 'utf8')).toBe(code);
+  expect(fs.existsSync(fixturePath(fixture, sourceBeforeMove))).toBe(false);
   await model.move(entity, originalFolder, [sourceBeforeMove, sourceAfterMove]);
-  expect(fs.readFileSync(path.join(fixture.root, sourceBeforeMove), 'utf8')).toBe(code);
+  expect(fs.readFileSync(fixturePath(fixture, sourceBeforeMove), 'utf8')).toBe(code);
   await button(page, 'Transformations').click();
 
   await report.measure(operation('delete', python('NormalizeRenamed')), () => steps.nth(1).getByTitle('Remove', { exact: true }).click(), async () => {
@@ -223,7 +223,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
   const folder = 'LifecycleFolder';
   const folderPath = 'Core/' + folder;
   const folderMetadata = name => 'Model/Core/' + name + '/.properties.json';
-  const absolute = name => path.join(fixture.root, folderMetadata(name));
+  const absolute = name => fixturePath(fixture, folderMetadata(name));
   const read = name => readJson(absolute(name)).folders[0];
   const operation = (operation, name = folder, files = [folderMetadata(name)]) => ({
     operation, entityType: 'Folder', entity: name, files,
@@ -264,9 +264,9 @@ async function folderLifecycle(page, fixture, model, report, entity) {
     await dialog.getByLabel('Folder name').fill(child);
     await button(dialog, 'Create').click();
   }, async () => {
-    await waitFor(() => readJson(path.join(fixture.root, childFile(folder))).folders[0]?.name).toBe(child);
+    await waitFor(() => readJson(fixturePath(fixture, childFile(folder))).folders[0]?.name).toBe(child);
   });
-  const childId = readJson(path.join(fixture.root, childFile(folder))).folders[0].id;
+  const childId = readJson(fixturePath(fixture, childFile(folder))).folders[0].id;
 
   const moved = await model.clone(entity);
   await model.move(moved, folderPath + '/' + child);
@@ -293,7 +293,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
     await waitFor(() => read(renamed)).toMatchObject({ name: renamed, id });
     await waitFor(() => fs.existsSync(absolute(folder))).toBe(false);
     await waitFor(() => model.read(renamedEntity).id).toBe(moved.id);
-    expect(readJson(path.join(fixture.root, childFile(renamed))).folders[0].id).toBe(childId);
+    expect(readJson(fixturePath(fixture, childFile(renamed))).folders[0].id).toBe(childId);
     await selectModel(page, moved.name);
     await checkInheritance();
   });
@@ -307,7 +307,7 @@ async function folderLifecycle(page, fixture, model, report, entity) {
     await button(page.getByRole('dialog', { name: 'Delete folder?' }), 'Delete').click();
   }, async () => {
     await waitFor(() => fs.existsSync(absolute(renamed))).toBe(false);
-    await waitFor(() => fs.existsSync(path.join(fixture.root, childFile(renamed)))).toBe(false);
+    await waitFor(() => fs.existsSync(fixturePath(fixture, childFile(renamed)))).toBe(false);
     await expect(button(page.locator('.tree--model'), renamed)).toHaveCount(0);
   });
 }
@@ -317,7 +317,7 @@ async function sharedFunction(page, fixture, model, report, entity) {
   await button(page, 'Transformations').click();
   const steps = page.locator('.entity-transformations-table .value-row');
   const source = 'Model/' + entity.folder + '/shared.py';
-  const file = path.join(fixture.root, source);
+  const file = fixturePath(fixture, source);
   const code = '# Updated through the shared transformation editor' + '\n';
   const descriptor = (operation, files) => ({
     ...model.descriptor(operation, entity, files), entityType: 'Shared Function',
@@ -338,7 +338,7 @@ async function sharedFunction(page, fixture, model, report, entity) {
     expect(fs.readFileSync(file, 'utf8')).toBe(code);
   });
 
-  const peer = fixture.entities.get('Fixture0004');
+  const peer = fixture.entities.get('OrderItem');
   await selectModel(page, peer.name);
   await button(page, 'Transformations').click();
   await steps.first().getByTitle('Toggle code', { exact: true }).click();
@@ -356,8 +356,10 @@ export async function modelLifecycle(page, fixture, model, report) {
   let entity;
   try {
     entity = await model.create('LifecycleEntity', primary);
-    await model.update(entity, 'Lifecycle description', 'Lifecycle display name');
-    await model.rename(entity, 'LifecycleRenamed');
+    if (entity) {
+      await model.update(entity, 'Lifecycle description', 'Lifecycle display name');
+      await model.rename(entity, 'LifecycleRenamed');
+    }
   } catch (error) {
     report.recordFailure('Model entity create, update or rename: ' + error.message);
   }

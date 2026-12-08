@@ -1,11 +1,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { entityFile } from './fixture.mjs';
-import { button, choose, fillAndBlur, modelNavigation, selectModel, waitFor } from './ui.mjs';
+import { entityFile, fixturePath } from './fixture.mjs';
+import { button, choose, fillAndBlur, modelNavigation, selectModel, switchModelTab, waitFor } from './ui.mjs';
+
+export async function rapidEdits(page, model, report, entities, edits) {
+  for (const entity of entities) await selectModel(page, entity.name);
+  await report.measure({
+    operation: 'rapid-edit-batch',
+    entityType: 'Model',
+    entity: entities.map(entity => entity.name).join(', '),
+    files: entities.map(entityFile),
+    steps: edits.map(({ entity, description }, index) => ({
+      index: index + 1, entity: entity.name, action: 'edit description and switch tab', description,
+    })),
+  }, async () => {
+    for (const { entity, description } of edits) {
+      await switchModelTab(page, entity.name);
+      await page.getByPlaceholder('Describe this entity', { exact: true }).fill(description);
+    }
+    await switchModelTab(page, entities.find(entity => entity !== edits.at(-1).entity).name);
+  }, async () => {
+    const expected = new Map(edits.map(({ entity, description }) => [entity, description]));
+    for (const [entity, description] of expected) {
+      await waitFor(() => model.read(entity), entity.name).toMatchObject({ description });
+      await switchModelTab(page, entity.name);
+      await expect(page.getByPlaceholder('Describe this entity', { exact: true })).toHaveValue(description);
+      entity.description = description;
+    }
+  });
+}
 
 export async function interleavedEditorSaves(page, fixture, model, report) {
-  const entity = fixture.entities.get('Fixture0001');
+  const entity = fixture.entities.get('Order');
   await selectModel(page, entity.name);
   const firstDescription = 'First revision held at the HTTP boundary';
   const finalDescription = 'Latest revision after the held save';
@@ -63,7 +90,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
 
   await selectModel(page, entity.name);
   const last = 'Persisted across the Base and Model editors';
-  await report.measure(model.descriptor('switch-base-with-draft', entity), async () => {
+  const saved = await report.measure(model.descriptor('switch-base-with-draft', entity), async () => {
     await description.fill(last);
     await page.getByRole('tab', { name: 'Base', exact: true }).click();
     await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
@@ -75,7 +102,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await waitFor(() => model.read(entity).description).toBe(last);
     await expect(description).toHaveValue(last);
   });
-  entity.description = last;
+  if (saved) entity.description = last;
 
   const customer = fixture.entities.get('Customer');
   const functionFile = 'Model/' + customer.folder + '/MetadataRapid.py';
@@ -96,7 +123,7 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await button(page, 'Add Step').click();
     await fillAndBlur(stepName, 'MetadataRapid');
     await choose(page, step.getByRole('combobox'), 'function');
-  }, () => waitFor(() => fs.existsSync(path.join(fixture.root, functionFile))).toBe(true));
+  }, () => waitFor(() => fs.existsSync(fixturePath(fixture, functionFile))).toBe(true));
 
   await report.measure({
     ...model.descriptor('edit-code-and-rename-function', customer, [entityFile(customer), functionFile, renamedFunction]),
@@ -106,8 +133,8 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await code.fill(draftCode);
     await fillAndBlur(stepName, 'MetadataRapidRenamed');
   }, async () => {
-    await waitFor(() => fs.readFileSync(path.join(fixture.root, renamedFunction), 'utf8')).toBe(draftCode);
-    expect(fs.existsSync(path.join(fixture.root, functionFile))).toBe(false);
+    await waitFor(() => fs.readFileSync(fixturePath(fixture, renamedFunction), 'utf8')).toBe(draftCode);
+    expect(fs.existsSync(fixturePath(fixture, functionFile))).toBe(false);
   });
 
   await report.measure({
@@ -120,11 +147,13 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
     await fillAndBlur(page.getByPlaceholder('Entity name', { exact: true }), renamedEntity.name);
   }, async () => {
     await waitFor(() => model.read(renamedEntity).id).toBe(customer.id);
-    await waitFor(() => fs.readFileSync(path.join(fixture.root, renamedFunction), 'utf8')).toBe(entityCode);
-    expect(fs.existsSync(path.join(fixture.root, entityFile(customer)))).toBe(false);
+    await waitFor(() => fs.readFileSync(fixturePath(fixture, renamedFunction), 'utf8')).toBe(entityCode);
+    expect(fs.existsSync(fixturePath(fixture, entityFile(customer)))).toBe(false);
   });
-  fixture.entities.delete(customer.name);
-  customer.name = renamedEntity.name;
-  fixture.entities.set(customer.name, customer);
-  await model.rename(customer, 'Customer');
+  if (fs.existsSync(fixturePath(fixture, entityFile(renamedEntity)))) {
+    fixture.entities.delete(customer.name);
+    customer.name = renamedEntity.name;
+    fixture.entities.set(customer.name, customer);
+    await model.rename(customer, 'Customer');
+  }
 }

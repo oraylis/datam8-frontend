@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { entityFile, readJson } from './fixture.mjs';
+import { entityFile, fixturePath, readJson } from './fixture.mjs';
 
 const fileUnreadable = Symbol('File is temporarily unreadable');
 
@@ -79,7 +79,7 @@ export function modelActions(page, fixture, report) {
   const descriptor = (operation, entity, files = [entityFile(entity)], details) => ({
     operation, entityType: 'model', entity: entity.name, files, details,
   });
-  const absolute = entity => path.join(fixture.root, entityFile(entity));
+  const absolute = entity => fixturePath(fixture, entityFile(entity));
   const read = entity => readJson(absolute(entity));
   const signature = content => ({
     attributes: content.attributes.map(({ name, attributeType, dataType, ordinalNumber, properties }) => ({
@@ -93,7 +93,7 @@ export function modelActions(page, fixture, report) {
 
   async function create(name, folder) {
     const entity = { name, folder, displayName: name, description: 'Created ' + name };
-    await report.measure(descriptor('create', entity, undefined, { folder }), async () => {
+    const saved = await report.measure(descriptor('create', entity, undefined, { folder }), async () => {
       await modelNavigation(page);
       await page.getByTitle('Add Entity', { exact: true }).click();
       const wizard = page.getByRole('dialog', { name: 'Create Model Entity' });
@@ -116,6 +116,7 @@ export function modelActions(page, fixture, report) {
       entity.id = read(entity).id;
       await selectModel(page, name);
     });
+    if (!saved) return undefined;
     fixture.entities.set(name, entity);
     return entity;
   }
@@ -123,7 +124,7 @@ export function modelActions(page, fixture, report) {
   async function update(entity, description, displayName) {
     await selectModel(page, entity.name);
     const original = read(entity);
-    await report.measure(descriptor('update', entity, undefined, { description, displayName }), async () => {
+    const saved = await report.measure(descriptor('update', entity, undefined, { description, displayName }), async () => {
       if (displayName !== undefined) await page.getByPlaceholder('Display name', { exact: true }).fill(displayName);
       await fillAndBlur(page.getByPlaceholder('Describe this entity', { exact: true }), description);
     }, async () => {
@@ -138,30 +139,34 @@ export function modelActions(page, fixture, report) {
         await expect(page.getByPlaceholder('Display name', { exact: true })).toHaveValue(displayName);
       }
     });
+    if (!saved) return false;
     entity.description = description;
     if (displayName !== undefined) entity.displayName = displayName;
+    return true;
   }
 
   async function rename(entity, name) {
     const renamed = { ...entity, name };
     await selectModel(page, entity.name);
-    await report.measure(descriptor('rename', entity, [entityFile(entity), entityFile(renamed)], { newName: name }), async () => {
+    const saved = await report.measure(descriptor('rename', entity, [entityFile(entity), entityFile(renamed)], { newName: name }), async () => {
       await fillAndBlur(page.getByPlaceholder('Entity name', { exact: true }), name);
     }, async () => {
       await waitFor(() => read(renamed), entityFile(renamed)).toMatchObject({ name, id: entity.id });
       await waitFor(() => fs.existsSync(absolute(entity)), entityFile(entity)).toBe(false);
       await selectModel(page, name);
     });
+    if (!saved) return false;
     fixture.entities.delete(entity.name);
     entity.name = name;
     fixture.entities.set(name, entity);
+    return true;
   }
 
   async function clone(entity) {
     let name = entity.name + '_copy';
     for (let n = 2; fixture.entities.has(name); n++) name = entity.name + '_copy' + n;
     const clone = { name, folder: entity.folder, displayName: name, description: entity.description };
-    await report.measure(descriptor('clone', entity, [entityFile(clone)], { cloneName: name }), async () => {
+    const saved = await report.measure(descriptor('clone', entity, [entityFile(clone)], { cloneName: name }), async () => {
       await entityMenu(page, entity.name, /^Duplicate/);
     }, async () => {
       await waitFor(() => read(clone), entityFile(clone)).toMatchObject({ name, description: entity.description });
@@ -170,13 +175,14 @@ export function modelActions(page, fixture, report) {
       expect(read(clone).attributes).toEqual(read(entity).attributes);
       await selectModel(page, clone.name);
     });
+    if (!saved) return undefined;
     fixture.entities.set(name, clone);
     return clone;
   }
 
   async function move(entity, folder, functionFiles = []) {
     const moved = { ...entity, folder };
-    await report.measure(descriptor('move', entity, [entityFile(entity), entityFile(moved), ...functionFiles], { from: entity.folder, to: folder }), async () => {
+    const saved = await report.measure(descriptor('move', entity, [entityFile(entity), entityFile(moved), ...functionFiles], { from: entity.folder, to: folder }), async () => {
       await entityMenu(page, entity.name, /^Move to/);
       const dialog = page.getByRole('dialog', { name: 'Move entity', exact: true });
       await dialog.getByPlaceholder('No folder selected').fill(folder);
@@ -186,18 +192,22 @@ export function modelActions(page, fixture, report) {
       await waitFor(() => fs.existsSync(absolute(entity)), entityFile(entity)).toBe(false);
       await selectModel(page, entity.name);
     });
+    if (!saved) return false;
     entity.folder = folder;
+    return true;
   }
 
   async function remove(entity) {
-    await report.measure(descriptor('delete', entity), async () => {
+    const saved = await report.measure(descriptor('delete', entity), async () => {
       await entityMenu(page, entity.name, /^Delete/);
       await button(page.getByRole('dialog', { name: /Delete 1 entities/ }), 'Delete').click();
     }, async () => {
       await waitFor(() => fs.existsSync(absolute(entity)), entityFile(entity)).toBe(false);
       await expect(button(page.locator('.tree--model'), entity.name)).toHaveCount(0);
     });
+    if (!saved) return false;
     fixture.entities.delete(entity.name);
+    return true;
   }
 
   return { create, update, rename, clone, move, remove, read, descriptor };

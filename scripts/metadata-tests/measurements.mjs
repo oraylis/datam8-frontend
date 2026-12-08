@@ -3,12 +3,10 @@ export const round = value => Math.round(value * 100) / 100;
 export function stats(values) {
   const ordered = values.filter(Number.isFinite).sort((a, b) => a - b);
   const count = ordered.length;
-  if (!count) return [0, '—', '—', '—', '—', '—'];
+  if (!count) return [0, '—', '—', '—'];
   const middle = Math.floor(count / 2);
   const median = count % 2 ? ordered[middle] : round((ordered[middle - 1] + ordered[middle]) / 2);
-  const percentile = p => ordered[Math.ceil(p * count) - 1];
-  return [count, ordered[0], ordered.at(-1), median, percentile(0.95),
-    count >= 100 ? percentile(0.99) : '—'];
+  return [count, ordered[0], ordered.at(-1), median];
 }
 
 export function endpoint(pathname) {

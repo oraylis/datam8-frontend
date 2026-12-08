@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { archive, entityFile, primary, readJson } from './fixture.mjs';
+import { archive, entityFile, fixturePath, primary, readJson } from './fixture.mjs';
 import { button, choose, field, fillAndBlur, waitFor } from './ui.mjs';
 
 const collections = [
@@ -21,7 +21,7 @@ async function openBase(page, label) {
   await page.getByRole('tab', { name: 'Base', exact: true }).click();
   await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
   await button(page.locator('.sidebar__scrollable'), label).click();
-  await expect(page.locator('.base-list')).toBeVisible();
+  await expect(page.locator('.base-list:not(.data-modules-list)')).toBeVisible();
 }
 
 function row(page, label) {
@@ -71,7 +71,7 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
   await openBase(page, 'Zones');
   await row(page, 'Core').click();
   const baseFile = fileFor('Zones');
-  const json = file => readJson(path.join(fixture.root, file));
+  const json = file => readJson(fixturePath(fixture, file));
   const readZone = () => json(baseFile).zones[0];
   await report.measure({
     operation: 'rename-referenced', entityType: 'Zones', entity: 'Core', files: [baseFile],
@@ -95,8 +95,8 @@ async function refactorPopulatedZone(page, fixture, report, editor) {
       details: { from, to }, files: [baseFile, ...fromFiles, ...toFiles],
     }, () => fillAndBlur(field(editor, 'Local Folder Name'), to), async () => {
       await waitFor(() => readZone().localFolderName).toBe(to);
-      await waitFor(() => toFiles.every(file => fs.existsSync(path.join(fixture.root, file)))).toBe(true);
-      await waitFor(() => fromFiles.every(file => !fs.existsSync(path.join(fixture.root, file)))).toBe(true);
+      await waitFor(() => toFiles.every(file => fs.existsSync(fixturePath(fixture, file)))).toBe(true);
+      await waitFor(() => fromFiles.every(file => !fs.existsSync(fixturePath(fixture, file)))).toBe(true);
       for (const entity of entities) {
         expect(json(entityFile({ ...entity, folder: rebase(entity.folder) })).id).toBe(entity.id);
         entity.folder = rebase(entity.folder);
@@ -116,7 +116,7 @@ export async function baseLifecycle(page, fixture, report) {
   for (const [label, key, initial] of collections) {
     await openBase(page, label);
     const file = fileFor(label);
-    const item = name => readJson(path.join(fixture.root, file))[key].find(entry => entry.name === name);
+    const item = name => readJson(fixturePath(fixture, file))[key].find(entry => entry.name === name);
     const descriptor = (operation, name, extraFiles = []) => ({ operation, entityType: label, entity: name, files: [file, ...extraFiles] });
     const display = 'Lifecycle ' + label;
     const renamed = 'Lifecycle' + label.replaceAll(' ', '');
@@ -197,7 +197,7 @@ export async function baseLifecycle(page, fixture, report) {
     operation: 'rename-referenced', entityType: 'Attribute Types', entity: 'ID',
     files: [fileFor('Attribute Types'), ...affected],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleIdentifier'), async () => {
-    await waitFor(() => affected.every(file => readJson(path.join(fixture.root, file)).attributes
+    await waitFor(() => affected.every(file => readJson(fixturePath(fixture, file)).attributes
       .every(attr => attr.attributeType === 'LifecycleIdentifier')), 'Refactor all referencing attributes').toBe(true);
     await expect(field(editor, 'Name *')).toHaveValue('LifecycleIdentifier');
   });
@@ -208,23 +208,23 @@ export async function baseLifecycle(page, fixture, report) {
     operation: 'rename-referenced', entityType: 'Data Source Types', entity: 'FixtureSourceType',
     files: [fileFor('Data Source Types'), fileFor('Data Sources')],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleSourceType'), async () => {
-    await waitFor(() => readJson(path.join(fixture.root, fileFor('Data Sources'))).dataSources[0]?.type).toBe('LifecycleSourceType');
+    await waitFor(() => readJson(fixturePath(fixture, fileFor('Data Sources'))).dataSources[0]?.type).toBe('LifecycleSourceType');
     await expect(field(editor, 'Name *')).toHaveValue('LifecycleSourceType');
   });
 
   await openBase(page, 'Data Types');
   await row(page, 'Legacy Integer').click();
-  const typed = entityFile(fixture.entities.get('Fixture0003'));
+  const typed = entityFile(fixture.entities.get('Product'));
   await report.measure({
     operation: 'rename-referenced', entityType: 'Data Types', entity: 'LegacyInteger',
     files: [fileFor('Data Types'), typed],
   }, () => fillAndBlur(field(editor, 'Name *'), 'LifecycleInteger'), async () => {
-    await waitFor(() => readJson(path.join(fixture.root, typed)).attributes[0]?.dataType)
+    await waitFor(() => readJson(fixturePath(fixture, typed)).attributes[0]?.dataType)
       .toMatchObject({ type: 'LifecycleInteger', nullable: false });
     await expect(field(editor, 'Name *')).toHaveValue('LifecycleInteger');
   });
 
-  const referenceFile = entityFile(fixture.entities.get('Fixture0002'));
+  const referenceFile = entityFile(fixture.entities.get('Order'));
   await openBase(page, 'Properties');
   await row(page, 'Tier').click();
   for (const [oldName, newName] of [['Tier', 'Classification'], ['Classification', 'Tier']]) {
@@ -232,9 +232,9 @@ export async function baseLifecycle(page, fixture, report) {
       operation: 'rename-referenced', entityType: 'Properties', entity: oldName,
       files: [fileFor('Properties'), fileFor('Property Values'), referenceFile],
     }, () => fillAndBlur(field(editor, 'Name *'), newName), async () => {
-      await waitFor(() => readJson(path.join(fixture.root, referenceFile)).properties)
+      await waitFor(() => readJson(fixturePath(fixture, referenceFile)).properties)
         .toMatchObject([{ property: newName, value: 'Silver' }]);
-      expect(readJson(path.join(fixture.root, fileFor('Property Values'))).propertyValues.map(value => value.property))
+      expect(readJson(fixturePath(fixture, fileFor('Property Values'))).propertyValues.map(value => value.property))
         .toEqual([newName, newName]);
     });
   }
@@ -245,17 +245,17 @@ export async function baseLifecycle(page, fixture, report) {
     operation: 'rename-referenced', entityType: 'Property Values', entity: 'Silver',
     files: [fileFor('Property Values'), referenceFile],
   }, () => fillAndBlur(field(editor, 'Value Name *'), 'Standard'), async () => {
-    await waitFor(() => readJson(path.join(fixture.root, referenceFile)).properties)
+    await waitFor(() => readJson(fixturePath(fixture, referenceFile)).properties)
       .toMatchObject([{ property: 'Tier', value: 'Standard' }]);
     await expect(field(editor, 'Value Name *')).toHaveValue('Standard');
   });
 
   await openBase(page, 'Data Products');
-  await row(page, 'FixtureProduct').click();
+  await row(page, 'Sales').click();
   const folders = [primary, archive].map(folder => 'Model/' + folder + '/.properties.json');
   for (const [label, entityType, previous, next, reference] of [
-    ['Name *', 'Data Products', 'FixtureProduct', 'LifecycleProduct', 'dataProduct'],
-    ['Name *', 'Data Modules', 'FixtureModule', 'LifecycleProductModule', 'dataModule'],
+    ['Name *', 'Data Products', 'Sales', 'LifecycleProduct', 'dataProduct'],
+    ['Name *', 'Data Modules', 'SalesModule', 'LifecycleProductModule', 'dataModule'],
   ]) {
     const module = entityType === 'Data Modules';
     if (module) await page.getByRole('table', { name: 'Data modules' }).getByTitle(previous, { exact: true }).click();
@@ -264,7 +264,7 @@ export async function baseLifecycle(page, fixture, report) {
       operation: 'rename-referenced', entityType, entity: previous,
       files: [fileFor('Data Products'), ...folders],
     }, () => fillAndBlur(field(scope, label), next), async () => {
-      await waitFor(() => folders.map(file => readJson(path.join(fixture.root, file)).folders[0]?.[reference]))
+      await waitFor(() => folders.map(file => readJson(fixturePath(fixture, file)).folders[0]?.[reference]))
         .toEqual([next, next]);
       await expect(field(scope, label)).toHaveValue(next);
     });
@@ -276,7 +276,7 @@ export async function baseLifecycle(page, fixture, report) {
     operation: 'change-reference', entityType: 'Attribute Types', entity: 'LifecycleIdentifier',
     files: [fileFor('Attribute Types')],
   }, () => choose(page, editor.getByRole('combobox').first(), 'text'), async () => {
-    await waitFor(() => readJson(path.join(fixture.root, fileFor('Attribute Types'))).attributeTypes[0]?.defaultType).toBe('text');
+    await waitFor(() => readJson(fixturePath(fixture, fileFor('Attribute Types'))).attributeTypes[0]?.defaultType).toBe('text');
   });
   await refactorPopulatedZone(page, fixture, report, editor);
 }

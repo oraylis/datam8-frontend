@@ -54,7 +54,7 @@ Workspace editors follow one command model:
 ## Persistence model
 
 New Base collection items retain the file selected in the editor. Creation passes
-its relative path through the canonical
+its file location through the canonical
 [entity creation contract](../submodules/datam8-generator/docs/backend-contract.md#entity-and-function-invariants).
 This applies to normal editor saves, programmatic Base patches and refactor saves.
 
@@ -69,6 +69,11 @@ Each editor uses the same core pattern:
    - one queued replay only when a newer change revision arrived while saving.
 
 This avoids overlapping saves while still persisting the latest state.
+
+For Function renames, the entity editor stages the source move, saves the model,
+then writes Python drafts to their committed steps. A failed save keeps the
+draft, and the entity editor shows the backend error. Generation flushes the
+active editor before using the persisted model and sources.
 
 ## Awaiting persistence before desktop updates
 

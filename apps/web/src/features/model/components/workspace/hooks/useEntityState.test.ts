@@ -49,13 +49,16 @@ describe("serializeEntityContent", () => {
           name: "transform",
           function: { source: "transform.py" },
           __uiPrevFunctionSource: "transform_old.py",
+          __uiTransformId: "draft-step",
+          __uiBackendStepNo: 3,
         },
       ],
       properties: [],
     });
 
-    expect(result.transformations[0].__uiPrevFunctionSource).toBeUndefined();
-    expect(result.transformations[0].function?.source).toBe("transform.py");
+    expect(result.transformations[0]).toEqual({
+      stepNo: 1, name: "transform", kind: "function", function: { source: "transform.py" },
+    });
   });
 });
 

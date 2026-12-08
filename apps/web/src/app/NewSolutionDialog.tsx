@@ -90,7 +90,7 @@ export function NewSolutionDialog({
         solutionName: solutionName.trim(),
         settings: {
           ...settings,
-          diagramPath: settings.diagramPath?.trim() || null,
+          diagramPath: settings.diagramPath || null,
         },
       });
       const solutionPath = `${(result as any)?.solutionPath || ""}`.trim();

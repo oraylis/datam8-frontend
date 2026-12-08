@@ -26,7 +26,7 @@ export function SolutionSettingsDialog({
     setSaving(true);
     setError(null);
     try {
-      await onSave({ ...settings, diagramPath: settings.diagramPath?.trim() || null });
+      await onSave({ ...settings, diagramPath: settings.diagramPath || null });
       onClose();
     } catch (err) {
       if (err instanceof BackendApiError && err.status === 405) {

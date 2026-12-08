@@ -14,7 +14,7 @@ import {
 import { modelLocatorFromRelPath } from "../../locator-utils";
 import type { WizardFormValues } from "./schema";
 import type { ResolvedWizardDataSource } from "./useWizardBaseData";
-import { createModelEntityByRelPath, saveModel } from "../../../../shared/api/v2Client";
+import { createEntity, entityContentWithId, saveModel } from "../../../../shared/api/v2Client";
 import { useErrorSurface } from "../../../../shared/ui/ErrorSurface";
 import { resolveSourceOverride } from "./sourceOverride";
 import { buildSourceMetadataEndpoint } from "./sourcePreview";
@@ -557,7 +557,7 @@ export function useWizardSubmit(deps: SubmitDeps) {
         }
 
         for (const entity of createdEntities) {
-          entity.content = await createModelEntityByRelPath(entity.relPath, entity.content, { save: false });
+          entity.content = entityContentWithId(await createEntity(entity.locator, entity.content, { save: false }));
         }
         if (createdEntities.length > 0) await saveModel();
 

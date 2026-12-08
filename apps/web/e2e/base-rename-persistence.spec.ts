@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -12,16 +12,26 @@ let root: string;
 let server: ChildProcess;
 let baseUrl: string;
 
-const readJson = (relativePath: string) => JSON.parse(readFileSync(path.join(root, relativePath), "utf8"));
+const fixturePath = (relativePath: string, ...segments: string[]) => {
+  const [head, ...tail] = relativePath.split("/");
+  if (head === "Model") return path.join(root, "external", "Entities", ...tail, ...segments);
+  if (head === "Base") return path.join(root, "Definitions", ...tail, ...segments);
+  return path.join(root, "Solution", relativePath, ...segments);
+};
+
+const readJson = (relativePath: string) => JSON.parse(readFileSync(fixturePath(relativePath), "utf8"));
 
 test.beforeAll(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "datam8-base-rename-"));
-  cpSync(path.join(repoRoot, "scripts/fixtures/job_solution"), root, { recursive: true });
+  root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "datam8-base-rename-"));
+  cpSync(path.join(repoRoot, "scripts/fixtures/job_solution"), path.join(root, "Solution"), { recursive: true });
   const writeJson = (relativePath: string, content: unknown) => {
-    const target = path.join(root, relativePath);
+    const target = fixturePath(relativePath);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, JSON.stringify(content), "utf8");
   };
+  writeJson("TestSolution.dm8s", {
+    ...readJson("TestSolution.dm8s"), modelPath: "../external/Entities", basePath: fixturePath("Base"),
+  });
   writeJson("Base/Zones.json", { type: "zones", zones: [{ name: "Core", targetName: "core", displayName: "Core" }] });
   writeJson("Base/DataTypes.json", { type: "dataTypes", dataTypes: [{ name: "int", targets: { test: "int" } }] });
   writeJson("Base/AttributeTypes.json", {
@@ -70,7 +80,7 @@ test.beforeAll(async () => {
       properties: [],
       transformations: [{ stepNo: 1, name: "Clean", kind: "function", function: { source } }],
     });
-    const file = path.join(root, "Model/Core", id === 11 ? `${name}/${source}` : source);
+    const file = fixturePath("Model/Core", id === 11 ? `${name}/${source}` : source);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, `# ${name}\ndef transform(df):\n    return df\n`, "utf8");
   }
@@ -83,9 +93,17 @@ test.beforeAll(async () => {
     ...readJson("Model/Core/Customer.json"), id: 13, name: "FunctionCreateEntity",
     properties: [], transformations: [],
   });
-  writeFileSync(path.join(root, "Model/Core/existing.py"), "# keep existing content", "utf8");
+  writeFileSync(fixturePath("Model/Core/existing.py"), "# keep existing content", "utf8");
+  for (const [id, name] of [[14, "SharedWriter"], [15, "SharedReader"], [16, "SharedDelete"]] as const) {
+    writeJson(`Model/Core/${name}.json`, {
+      ...readJson("Model/Core/Customer.json"), id, name, properties: [],
+      transformations: [{ stepNo: 1, name: "Normalize", kind: "function", function: { source: "../Shared/normalize.py" } }],
+    });
+  }
+  mkdirSync(fixturePath("Model/Shared"), { recursive: true });
+  writeFileSync(fixturePath("Model/Shared/normalize.py"), "# shared original\n", "utf8");
   server = spawn(python, [
-    "-u", "-m", "datam8", "serve", "--host", "127.0.0.1", "--port", "0", "--solution", path.join(root, "TestSolution.dm8s"),
+    "-u", "-m", "datam8", "serve", "--host", "127.0.0.1", "--port", "0", "--solution", fixturePath("TestSolution.dm8s"),
   ], { cwd: repoRoot, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   baseUrl = await new Promise<string>((resolve, reject) => {
     let output = "";
@@ -120,7 +138,7 @@ test.afterAll(async () => {
   }
   if (root) {
     const resolvedRoot = path.resolve(root);
-    if (path.dirname(resolvedRoot) !== path.resolve(tmpdir()) || !path.basename(resolvedRoot).startsWith("datam8-base-rename-")) {
+    if (path.dirname(resolvedRoot) !== realpathSync.native(tmpdir()) || !path.basename(resolvedRoot).startsWith("datam8-base-rename-")) {
       throw new Error(`Unexpected test directory: ${resolvedRoot}`);
     }
     rmSync(resolvedRoot, { recursive: true, force: true });
@@ -146,7 +164,7 @@ async function openFixture(page: Page) {
     await route.fulfill({ response });
   });
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByPlaceholder("Absolute path to .dm8s").fill(path.join(root, "TestSolution.dm8s"));
+  await page.getByPlaceholder("Absolute path to .dm8s").fill(fixturePath("TestSolution.dm8s"));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByText("Select solution (.dm8s)")).toBeHidden();
   return { serverErrors, pageErrors };
@@ -168,7 +186,11 @@ test("solution settings save generator targets through the backend and reopen wi
   const dialog = page.getByRole("dialog", { name: "Solution settings" });
   const original = readJson("TestSolution.dm8s");
   const originalTarget = original.generatorTargets[0];
+  const alternateModel = path.join(root, "Alternative entities");
+  cpSync(fixturePath("Model"), alternateModel, { recursive: true });
   await open();
+  await expect(dialog.getByLabel("Model path")).toHaveValue("../external/Entities");
+  await dialog.getByLabel("Model path").fill(alternateModel);
   await expect(dialog.getByRole("button", { name: `Remove target ${originalTarget.name}` })).toBeDisabled();
   await expect(dialog.getByRole("article", { name: originalTarget.name }).getByLabel("Source path")).toBeEditable();
   await dialog.getByRole("button", { name: "Add target" }).click();
@@ -184,14 +206,24 @@ test("solution settings save generator targets through the backend and reopen wi
   await dialog.getByRole("button", { name: "Save settings" }).click();
   await expect(dialog).toBeHidden();
   expect(readJson("TestSolution.dm8s")).toMatchObject({
+    modelPath: alternateModel,
+    basePath: fixturePath("Base"),
     generatorTargets: [{ name: "reporting", isDefault: true, sourcePath: "generate", outputPath: "reports" }],
   });
   await open();
   await expect(dialog.getByRole("article", { name: "reporting" }).getByLabel("Output path")).toHaveValue("reports");
+  await expect(dialog.getByLabel("Model path")).toHaveValue(alternateModel);
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "SharedWriter", exact: true }).click();
+  const description = page.getByPlaceholder("Describe this entity");
+  await description.fill("Edited in the new model directory");
+  await description.press("Tab");
+  await expect.poll(() => JSON.parse(readFileSync(path.join(alternateModel, "Core/SharedWriter.json"), "utf8")).description)
+    .toBe("Edited in the new model directory");
+  expect(readJson("Model/Core/SharedWriter.json").description).toBeUndefined();
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
-  writeFileSync(path.join(root, "TestSolution.dm8s"), JSON.stringify(original), "utf8");
+  writeFileSync(fixturePath("TestSolution.dm8s"), JSON.stringify(original), "utf8");
   const reload = await page.request.post(`${baseUrl}/model/reload`);
   expect(reload.ok()).toBe(true);
 });
@@ -202,10 +234,10 @@ for (const scenario of [
 ]) {
   test(`adding ${scenario.kind} retains the selected custom collection with a real backend`, async ({ page, request }) => {
     const { serverErrors, pageErrors } = await openFixture(page);
-    const originalFiles = readdirSync(path.join(root, "Base"), { recursive: true }).sort();
+    const originalFiles = readdirSync(fixturePath("Base"), { recursive: true }).sort();
     const before = readJson(scenario.file)[scenario.kind];
     const otherFile = scenario.kind === "propertyValues" ? "Base/PropertyValues.json" : "Base/DataTypes.json";
-    const otherBytes = readFileSync(path.join(root, otherFile), "utf8");
+    const otherBytes = readFileSync(fixturePath(otherFile), "utf8");
     const createRequests: string[] = [];
     page.on("request", (req) => {
       if (req.method() === "PUT" && new URL(req.url()).pathname.startsWith(`/entities/${scenario.kind}/`)) {
@@ -221,9 +253,9 @@ for (const scenario of [
 
     await expect.poll(() => readJson(scenario.file)[scenario.kind].map((row: { name: string }) => row.name))
       .toEqual([...before.map((row: { name: string }) => row.name), scenario.name]);
-    expect(createRequests).toEqual([scenario.file]);
-    expect(readFileSync(path.join(root, otherFile), "utf8")).toBe(otherBytes);
-    expect(readdirSync(path.join(root, "Base"), { recursive: true }).sort()).toEqual(originalFiles);
+    expect(createRequests.map((file) => path.normalize(file))).toEqual([fixturePath(scenario.file)]);
+    expect(readFileSync(fixturePath(otherFile), "utf8")).toBe(otherBytes);
+    expect(readdirSync(fixturePath("Base"), { recursive: true }).sort()).toEqual(originalFiles);
     expect(await (await request.get(`${baseUrl}/model/unsaved`)).json()).toMatchObject({ count: 0 });
 
     const reloaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/solution/full" && response.ok());
@@ -246,7 +278,7 @@ test("changing a Property Value name or property saves the original file and ref
   const group = page.locator(".base-list-table__group").filter({ hasText: "write_mode" });
   await group.getByText("merge", { exact: true }).click();
 
-  const originalFiles = readdirSync(path.join(root, "Base"), { recursive: true }).sort();
+  const originalFiles = readdirSync(fixturePath("Base"), { recursive: true }).sort();
   const nameInput = page.locator(".base-editor label").filter({ hasText: "Value Name *" }).locator("..").getByRole("textbox");
   for (const newName of ["append", "merge"]) {
     const saved = page.waitForResponse((response) => response.url().endsWith("/model/save") && response.ok());
@@ -259,7 +291,7 @@ test("changing a Property Value name or property saves the original file and ref
     await expect.poll(() => readJson("Model/Core/Customer.json").properties).toEqual([
       { property: "write_mode", value: newName }, { property: "status", value: "merge" },
     ]);
-    expect(readdirSync(path.join(root, "Base"), { recursive: true }).sort()).toEqual(originalFiles);
+    expect(readdirSync(fixturePath("Base"), { recursive: true }).sort()).toEqual(originalFiles);
     await expect(page.locator(".sidebar__save-pill--bulk-saved")).toBeVisible();
   }
 
@@ -275,7 +307,7 @@ test("changing a Property Value name or property saves the original file and ref
     await expect.poll(() => readJson("Model/Core/Customer.json").properties).toEqual([
       { property: newProperty, value: "merge" }, { property: "status", value: "merge" },
     ]);
-    expect(readdirSync(path.join(root, "Base"), { recursive: true }).sort()).toEqual(originalFiles);
+    expect(readdirSync(fixturePath("Base"), { recursive: true }).sort()).toEqual(originalFiles);
     await expect(page.locator(".sidebar__save-pill--bulk-saved")).toBeVisible();
   }
 
@@ -293,7 +325,7 @@ test("renaming a folder moves its own metadata and descendants with a real backe
   const { serverErrors, pageErrors } = await openFixture(page);
   const originalMeta = readJson("Model/Core/Before/.properties.json").folders[0];
   const childMeta = readJson("Model/Core/Before/Details/.properties.json").folders[0];
-  const neighbourBytes = readFileSync(path.join(root, "Model/Core/BeforeArchive/.properties.json"), "utf8");
+  const neighbourBytes = readFileSync(fixturePath("Model/Core/BeforeArchive/.properties.json"), "utf8");
   const metadataWrites: Array<Record<string, unknown>> = [];
   page.on("request", (req) => {
     if (req.method() === "PATCH" && new URL(req.url()).pathname === "/entities/folders/Core/Before") {
@@ -309,8 +341,8 @@ test("renaming a folder moves its own metadata and descendants with a real backe
   await folderName.fill("After");
   await folderName.press("Tab");
 
-  await expect.poll(() => existsSync(path.join(root, "Model/Core/After/.properties.json"))).toBe(true);
-  await expect.poll(() => existsSync(path.join(root, "Model/Core/Before"))).toBe(false);
+  await expect.poll(() => existsSync(fixturePath("Model/Core/After/.properties.json"))).toBe(true);
+  await expect.poll(() => existsSync(fixturePath("Model/Core/Before"))).toBe(false);
   expect(readJson("Model/Core/After/.properties.json").folders).toEqual([
     { ...originalMeta, name: "After", path: "Core/After", description: "Edited before renaming" },
   ]);
@@ -319,7 +351,7 @@ test("renaming a folder moves its own metadata and descendants with a real backe
   ]);
   expect(readJson("Model/Core/After/Customer.json").id).toBe(2);
   expect(readJson("Model/Core/After/Details/Customer.json").id).toBe(3);
-  expect(readFileSync(path.join(root, "Model/Core/BeforeArchive/.properties.json"), "utf8")).toBe(neighbourBytes);
+  expect(readFileSync(fixturePath("Model/Core/BeforeArchive/.properties.json"), "utf8")).toBe(neighbourBytes);
   expect(metadataWrites.at(-1)).toMatchObject({ name: "Before", path: "Core/Before", description: "Edited before renaming" });
   await expect(folderName).toHaveValue("After");
   await expect(page.locator(".tree__node-label.tree__child--active")).toHaveText("After");
@@ -346,14 +378,14 @@ test("renaming a folder moves its own metadata and descendants with a real backe
 test("entity rename retains functions and entity deletion removes them with a real backend", async ({ page, request }) => {
   const { serverErrors, pageErrors } = await openFixture(page);
   for (const [id, name, source] of [[10, "FunctionEntity", "clean.py"], [11, "LegacyEntity", "LegacyEntity/legacy.py"]] as const) {
-    const functionFile = path.join(root, "Model/Core", source);
+    const functionFile = fixturePath("Model/Core", source);
     const original = readFileSync(functionFile, "utf8");
     await page.getByRole("button", { name, exact: true }).click();
     const renamed = `${name}Renamed`;
     await page.getByPlaceholder("Entity name", { exact: true }).fill(renamed);
     await page.getByPlaceholder("Entity name", { exact: true }).press("Tab");
-    await expect.poll(() => existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(true);
-    await expect.poll(() => existsSync(path.join(root, `Model/Core/${name}.json`))).toBe(false);
+    await expect.poll(() => existsSync(fixturePath(`Model/Core/${renamed}.json`))).toBe(true);
+    await expect.poll(() => existsSync(fixturePath(`Model/Core/${name}.json`))).toBe(false);
     await expect(page.locator(".tree__child--entity.tree__child--active")).toHaveText(renamed);
     expect(readFileSync(functionFile, "utf8")).toBe(original);
     expect(readJson(`Model/Core/${renamed}.json`).transformations[0].function.source).toBe(source);
@@ -375,7 +407,7 @@ test("entity rename retains functions and entity deletion removes them with a re
     );
     await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
     expect((await saved).ok()).toBe(true);
-    expect(existsSync(path.join(root, `Model/Core/${renamed}.json`))).toBe(false);
+    expect(existsSync(fixturePath(`Model/Core/${renamed}.json`))).toBe(false);
     expect(existsSync(functionFile)).toBe(false);
     if (id === 11) expect(existsSync(path.dirname(functionFile))).toBe(false);
     const reloadedAfterDelete = page.waitForResponse((response) => new URL(response.url()).pathname === "/solution/full" && response.ok());
@@ -390,7 +422,7 @@ test("entity rename retains functions and entity deletion removes them with a re
 
 test("failed API function creation leaves the transformation and existing file unchanged", async ({ page }) => {
   const { serverErrors, pageErrors } = await openFixture(page);
-  const entityFile = path.join(root, "Model/Core/CreationEntity.json");
+  const entityFile = fixturePath("Model/Core/CreationEntity.json");
   const original = readFileSync(entityFile, "utf8");
   let attempts = 0;
   await page.route("**/functions/**", async (route) => {
@@ -412,7 +444,7 @@ test("failed API function creation leaves the transformation and existing file u
   await expect(kind).toHaveText("builtin");
   await page.getByRole("button", { name: "Customer", exact: true }).first().click();
   expect(readFileSync(entityFile, "utf8")).toBe(original);
-  expect(readFileSync(path.join(root, "Model/Core/existing.py"), "utf8")).toBe("# keep existing content");
+  expect(readFileSync(fixturePath("Model/Core/existing.py"), "utf8")).toBe("# keep existing content");
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
@@ -430,7 +462,7 @@ test("function creation and deletion use the backend API", async ({ page }) => {
   const create = await createRequest;
   expect(create.postDataJSON()).toMatchObject({ stepNo: 1, name: "Step1", source: "Step1.py", sourceCode: "" });
 
-  const sourceFile = path.join(root, "Model/Core/Step1.py");
+  const sourceFile = fixturePath("Model/Core/Step1.py");
   const transformations = () => {
     try {
       return readJson("Model/Core/FunctionCreateEntity.json").transformations;
@@ -440,6 +472,11 @@ test("function creation and deletion use the backend API", async ({ page }) => {
   };
   await expect.poll(() => existsSync(sourceFile)).toBe(true);
   await expect.poll(() => transformations()?.[0]?.kind).toBe("function");
+  await row.getByTitle("Toggle code").click();
+  const code = row.getByRole("textbox", { name: "Transformation 1 source code" });
+  await code.fill("# created and edited\n");
+  await code.press("Tab");
+  await expect.poll(() => readFileSync(sourceFile, "utf8")).toBe("# created and edited\n");
 
   const deleteRequest = page.waitForRequest((request) => request.method() === "DELETE" && new URL(request.url()).pathname === "/functions/13/1");
   await row.getByTitle("Remove").click();
@@ -448,4 +485,111 @@ test("function creation and deletion use the backend API", async ({ page }) => {
   await expect.poll(() => transformations()).toEqual([]);
   expect(serverErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+test("renaming a shared Function saves the move before writing the edited source", async ({ page }) => {
+  const { serverErrors, pageErrors } = await openFixture(page);
+  const mutations: Array<{ path: string; status: number }> = [];
+  page.on("response", (response) => {
+    const pathname = new URL(response.url()).pathname;
+    if (response.request().method() === "POST" && /^(\/functions\/14\/|\/model\/save$)/.test(pathname)) {
+      mutations.push({ path: pathname, status: response.status() });
+    }
+  });
+
+  await page.getByRole("button", { name: "SharedWriter", exact: true }).click();
+  await page.getByRole("button", { name: "Transformations", exact: true }).click();
+  await page.getByTitle("Toggle code").click();
+  const code = page.getByRole("textbox", { name: "Transformation 1 source code" });
+  await expect(code).toHaveValue("# shared original\n");
+  const name = page.getByRole("textbox", { name: "Transformation 1 name" });
+  await name.fill("Renamed");
+  await code.fill("# saved after move\n");
+  await code.press("Tab");
+
+  const movedFile = fixturePath("Model/Shared/Renamed.py");
+  await expect.poll(() => existsSync(movedFile) && readFileSync(movedFile, "utf8")).toBe("# saved after move\n");
+  expect(readJson("Model/Core/SharedWriter.json").transformations[0]).toMatchObject({
+    name: "Renamed", function: { source: "../Shared/Renamed.py" },
+  });
+  expect(readFileSync(fixturePath("Model/Shared/normalize.py"), "utf8")).toBe("# shared original\n");
+  expect(readJson("Model/Core/SharedReader.json").transformations[0].function.source).toBe("../Shared/normalize.py");
+  const paths = mutations.map((mutation) => mutation.path);
+  expect(paths.filter((pathname) => pathname.endsWith("/move"))).toEqual(["/functions/14/1/move"]);
+  expect(paths).toContain("/functions/14/1");
+  expect(paths.indexOf("/functions/14/1/move")).toBeLessThan(paths.indexOf("/model/save"));
+  expect(paths.indexOf("/model/save")).toBeLessThan(paths.indexOf("/functions/14/1"));
+  expect(mutations.every((mutation) => mutation.status < 400)).toBe(true);
+
+  await page.getByRole("button", { name: "Add Step", exact: true }).click();
+  const rows = page.locator(".entity-transformations-table .value-row");
+  const second = rows.nth(1);
+  await second.getByRole("combobox").click();
+  await page.getByRole("option", { name: "function", exact: true }).click();
+  await expect(second.getByRole("combobox")).toHaveText("function");
+  const height = (await second.boundingBox())!.height;
+  await rows.first().getByTitle("Drag to reorder").dragTo(second, { targetPosition: { x: 10, y: height - 4 } });
+  const reorderedCode = page.getByRole("textbox", { name: "Transformation 2 source code" });
+  await expect(reorderedCode).toHaveValue("# saved after move\n");
+  await reorderedCode.fill("# edited after reorder\n");
+  await reorderedCode.press("Tab");
+  await expect.poll(() => readFileSync(movedFile, "utf8")).toBe("# edited after reorder\n");
+  expect(readFileSync(fixturePath("Model/Core/Step2.py"), "utf8")).toBe("");
+  expect(readJson("Model/Core/SharedWriter.json").transformations.map((step: { name: string }) => step.name))
+    .toEqual(["Step2", "Renamed"]);
+
+  await page.getByRole("button", { name: "Toggle generator" }).click();
+  const generated = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/model/generate" && response.request().method() === "POST",
+  );
+  await page.locator(".generator-panel").getByRole("button", { name: "Generate" }).click();
+  expect((await generated).ok()).toBe(true);
+  expect(readFileSync(fixturePath("Output/generated/hello.txt"), "utf8").trim()).toBe("Hello world");
+  expect(serverErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("deleting a shared Function removes only the selected reference", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "SharedDelete", exact: true }).click();
+  await page.getByRole("button", { name: "Transformations", exact: true }).click();
+  const deleted = page.waitForResponse((response) =>
+    response.request().method() === "DELETE" && new URL(response.url()).pathname === "/functions/16/1",
+  );
+  const saved = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/model/save" && response.ok(),
+  );
+  await page.getByTitle("Remove").click();
+  expect((await deleted).ok()).toBe(true);
+  await saved;
+  expect(readJson("Model/Core/SharedDelete.json").transformations).toEqual([]);
+  expect(readJson("Model/Core/SharedReader.json").transformations[0].function.source).toBe("../Shared/normalize.py");
+  expect(readFileSync(fixturePath("Model/Shared/normalize.py"), "utf8")).toBe("# shared original\n");
+});
+
+test("an external Function edit reports a conflict and leaves the editor draft intact", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "SharedReader", exact: true }).click();
+  await page.getByRole("button", { name: "Transformations", exact: true }).click();
+  await page.getByTitle("Toggle code").click();
+  const code = page.getByRole("textbox", { name: "Transformation 1 source code" });
+  await expect(code).toHaveValue("# shared original\n");
+  const source = fixturePath("Model/Shared/normalize.py");
+  const writes: number[] = [];
+  page.on("response", (response) => {
+    if (response.request().method() === "POST" && new URL(response.url()).pathname === "/functions/15/1") {
+      writes.push(response.status());
+    }
+  });
+  writeFileSync(source, "# external edit\n", "utf8");
+  try {
+    await code.fill("# unsaved editor changes\n");
+    await code.press("Tab");
+    await expect.poll(() => writes).toEqual([409]);
+    await expect(page.getByRole("alert")).toContainText("Files changed on disk");
+    await expect(code).toHaveValue("# unsaved editor changes\n");
+    expect(readFileSync(source, "utf8")).toBe("# external edit\n");
+  } finally {
+    writeFileSync(source, "# shared original\n", "utf8");
+  }
 });

@@ -10,7 +10,6 @@ import {
   createFunctionSource,
   deleteFunctionSource,
   readFunctionSource,
-  renameFunctionSource,
 } from "../../../../../shared/desktop/functionSourceBridge";
 
 const derivePyFilename = (stepName: string): string => {
@@ -21,13 +20,9 @@ const derivePyFilename = (stepName: string): string => {
 
 export const derivePySourcePath = (stepName: string, prevSource?: string): string => {
   const filename = derivePyFilename(stepName);
-  const prev = (prevSource || "").trim();
-  if (!prev || !prev.includes("/")) return filename;
-  const parts = prev.split("/").filter(Boolean);
-  if (parts.length < 2) return filename;
-  if (parts.some((p) => p === "." || p === "..")) return filename;
-  const dir = parts.slice(0, -1).join("/");
-  return `${dir}/${filename}`;
+  const prev = prevSource || "";
+  const separator = Math.max(prev.lastIndexOf("/"), prev.lastIndexOf("\\"));
+  return prev.slice(0, separator + 1) + filename;
 };
 
 type EntityTransformationsEditorProps = {
@@ -47,8 +42,7 @@ type EntityTransformationsEditorProps = {
   setSaveError: React.Dispatch<React.SetStateAction<string | null>>;
   markEntityDirty: () => void;
   selectedEntity: ModelEntity | null;
-  entityName: string;
-  solutionPath: string;
+  saveNow: () => Promise<boolean>;
   onCommit?: (reason: "dropdown-change" | "add-item" | "delete-item") => void;
   onDeleteTransformation?: () => void;
 };
@@ -70,57 +64,16 @@ export const EntityTransformationsEditor = ({
   setSaveError,
   markEntityDirty,
   selectedEntity,
-  entityName,
-  solutionPath,
+  saveNow,
   onCommit,
   onDeleteTransformation,
 }: EntityTransformationsEditorProps) => {
   const [dragOverState, setDragOverState] = useState<{ index: number; position: "before" | "after" } | null>(null);
 
-  const handleFunctionRename = async (index: number) => {
-    const tr = transformations[index];
-    const prevSource = tr?.__uiPrevFunctionSource;
-    const currentSource = tr?.kind === "function" ? derivePySourcePath(tr.name || "", prevSource) : undefined;
-    if (!tr || tr.kind !== "function" || !prevSource || !currentSource || prevSource === currentSource) return;
-    if (!selectedEntity?.relPath) return;
-    try {
-      await renameFunctionSource({
-        relPath: selectedEntity.relPath,
-        fromSource: prevSource,
-        toSource: currentSource,
-        modelEntityId: selectedEntity.content?.id,
-        stepNo: tr.stepNo ?? index + 1,
-        name: tr.name,
-        entityName: entityName || undefined,
-        solutionPath: solutionPath || undefined,
-      });
-      updateTransformation(index, (t: any) => ({
-        ...t,
-        function: { ...(t.function || {}), source: currentSource },
-        __uiPrevFunctionSource: currentSource,
-      }));
-      onCommit?.("dropdown-change");
-    } catch (err) {
-      const message = (err as Error).message || "Failed to rename function source.";
-      console.error("[DataM8] Function source rename failed:", err);
-      setSaveError(message);
-      setTransformations((list) =>
-        normalizeTransformations(
-          list.map((t, i) =>
-            i === index
-              ? {
-                  ...t,
-                  function: { ...(t.function || {}), source: prevSource },
-                  __uiPrevFunctionSource: prevSource,
-                }
-              : t,
-          ),
-        ),
-      );
-    }
-  };
+  const [functionMutation, setFunctionMutation] = useState(false);
+
   return (
-    <div>
+    <fieldset disabled={functionMutation} className="m-0 min-w-0 border-0 p-0">
         <div className="table entity-transformations-table">
           <div className="table-row table-head" style={{ gridTemplateColumns: "0.4fr 1.6fr 1fr 0.6fr" }}>
             <div></div>
@@ -129,7 +82,7 @@ export const EntityTransformationsEditor = ({
             <div>Actions</div>
           </div>
           {transformations.map((tr, idx) => {
-            const mapKey = `tr-${idx}`;
+            const mapKey = tr.__uiTransformId ?? `tr-${idx}`;
             const dropClass =
               dragOverState?.index === idx
                 ? dragOverState.position === "before"
@@ -186,17 +139,28 @@ export const EntityTransformationsEditor = ({
                   </div>
                 <div>
                   <input
+                    data-explicit-autosave={tr.kind === "function" ? "true" : undefined}
                     value={tr.name || ""}
+                    aria-label={`Transformation ${idx + 1} name`}
+                    onFocus={(e) => {
+                      e.currentTarget.dataset.initialName = tr.name || "";
+                      e.currentTarget.dataset.initialSource = tr.function?.source || "";
+                    }}
                     onChange={(e) => {
                       const nextName = e.target.value;
-                      updateTransformation(idx, (t: any) => {
-                        return { ...t, name: nextName };
-                      });
+                      const { initialName, initialSource } = e.currentTarget.dataset;
+                      updateTransformation(idx, (t: any) => ({
+                        ...t,
+                        name: nextName,
+                        ...(t.kind === "function" && t.function?.source ? {
+                          function: { ...t.function, source: nextName === initialName && initialSource
+                            ? initialSource
+                            : derivePySourcePath(nextName, t.function.source) },
+                        } : {}),
+                      }));
                     }}
                     onBlur={() => {
-                      if (tr.kind === "function") {
-                        void handleFunctionRename(idx);
-                      }
+                      if (tr.kind === "function") onCommit?.("dropdown-change");
                     }}
                   />
                 </div>
@@ -204,7 +168,7 @@ export const EntityTransformationsEditor = ({
                   <FormSelect
                     value={tr.kind || ""}
                     onChange={(kind) => {
-                      const source = derivePySourcePath(tr.name || "", tr.function?.source);
+                      const source = tr.function?.source || derivePySourcePath(tr.name || "");
                       const createsFunction = kind === "function" && tr.kind !== "function";
                       const commitKind = () => {
                         updateTransformation(idx, (t: any) => ({
@@ -222,26 +186,22 @@ export const EntityTransformationsEditor = ({
                         onCommit?.("dropdown-change");
                       };
                       if (createsFunction && selectedEntity?.relPath) {
-                        void createFunctionSource({
-                          relPath: selectedEntity.relPath,
-                          source,
-                          modelEntityId: selectedEntity.content?.id,
-                          stepNo: tr.stepNo ?? idx + 1,
-                          name: tr.name,
-                          entityName: entityName || undefined,
-                          solutionPath: solutionPath || undefined,
-                        })
-                          .then(() => {
-                            setTransformSourceCache((prev) => ({ ...prev, [idx]: "" }));
-                            setTransformSourceDirty((prev) => ({ ...prev, [idx]: false }));
-                            commitKind();
-                          })
-                          .catch((err) => {
-                            console.error("[DataM8] Function source create failed:", err);
-                            const message = (err as Error).message || "Failed to create function source.";
-                            setSaveError(message);
-                            publishAppError("Function creation failed", message);
+                        setFunctionMutation(true);
+                        void (async () => {
+                          if (!(await saveNow())) return;
+                          await createFunctionSource({
+                            source,
+                            modelEntityId: selectedEntity.content?.id,
+                            stepNo: tr.stepNo ?? idx + 1,
+                            name: tr.name,
                           });
+                          setTransformSourceCache((prev) => ({ ...prev, [idx]: "" }));
+                          setTransformSourceDirty((prev) => ({ ...prev, [idx]: false }));
+                          commitKind();
+                        })().catch((err) => {
+                          const message = (err as Error).message || "Failed to create function source.";
+                          publishAppError("Function creation failed", message);
+                        }).finally(() => setFunctionMutation(false));
                         return;
                       }
                       commitKind();
@@ -261,20 +221,20 @@ export const EntityTransformationsEditor = ({
                           tr.function?.source &&
                           !Object.prototype.hasOwnProperty.call(transformSourceCache, idx)
                         ) {
+                          setFunctionMutation(true);
                           try {
                             const content = await readFunctionSource({
-                              relPath: selectedEntity?.relPath || "",
-                              source: tr.function.source,
                               modelEntityId: selectedEntity?.content?.id,
-                              stepNo: tr.stepNo ?? idx + 1,
+                              stepNo: tr.__uiBackendStepNo ?? tr.stepNo ?? idx + 1,
                               name: tr.name,
-                              entityName: entityName || "",
-                              solutionPath: solutionPath || undefined,
                             });
                             setTransformSourceCache((prev) => ({ ...prev, [idx]: content || "" }));
                           } catch (err) {
                             console.error("[DataM8] Failed to load function source:", err);
                             setSaveError((err as Error).message || "Failed to load function source.");
+                            return;
+                          } finally {
+                            setFunctionMutation(false);
                           }
                         }
                         setOpenTransformSources((prev) => ({ ...prev, [idx]: !prev[idx] }));
@@ -290,19 +250,20 @@ export const EntityTransformationsEditor = ({
                     onClick={async () => {
                       const removed = transformations[idx];
                       if (removed?.kind === "function") {
+                        setFunctionMutation(true);
                         try {
+                          if (!(await saveNow())) return;
                           await deleteFunctionSource({
-                            relPath: selectedEntity?.relPath || "",
-                            source: removed.function?.source || "",
                             modelEntityId: selectedEntity?.content?.id,
                             stepNo: removed.stepNo ?? idx + 1,
                             name: removed.name,
                           });
                         } catch (err) {
                           const message = (err as Error).message || "Failed to delete function transformation.";
-                          setSaveError(message);
                           publishAppError("Function deletion failed", message);
                           return;
+                        } finally {
+                          setFunctionMutation(false);
                         }
                       }
 
@@ -323,6 +284,7 @@ export const EntityTransformationsEditor = ({
                   <div className="muted small">Function Source ({tr.function?.source || `${tr.name || "function"}.py`})</div>
                   <Textarea
                     className="code"
+                    aria-label={`Transformation ${idx + 1} source code`}
                     rows={10}
                     value={transformSourceCache[idx] ?? ""}
                     onChange={(e) => {
@@ -341,7 +303,7 @@ export const EntityTransformationsEditor = ({
           );
         })}
       </div>
-    </div>
+    </fieldset>
   );
 };
 

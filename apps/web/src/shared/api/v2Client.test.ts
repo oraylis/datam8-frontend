@@ -204,6 +204,16 @@ describe("v2Client collection creation", () => {
     expect(fetchMock.mock.calls[1][0]).toMatch(/\/model\/save$/);
   });
 
+  it("surfaces a patch conflict without creating or saving anything", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ error: "Files changed on disk." }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(patchEntity("/modelEntities/Core/Customer", { description: "Draft" }))
+      .rejects.toMatchObject({ status: 409, message: "Files changed on disk." });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("PATCH");
+  });
+
   it("keeps existing items on PATCH without a file placement parameter", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);

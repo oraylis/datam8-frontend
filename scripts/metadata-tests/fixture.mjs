@@ -48,7 +48,7 @@ export function seedMetadataFixture(fixture) {
   fs.mkdirSync(baseRoot, { recursive: true });
   fs.mkdirSync(modelRoot, { recursive: true });
   for (const [file, type, items] of [
-    ['Zones', 'zones', [{ name: 'Core', targetName: 'core', displayName: 'Core', localFolderName: 'Core' }]],
+    ['Zones', 'zones', [{ name: 'Core', targetName: 'core', displayName: 'Core', localFolderName: 'Core', properties: [] }]],
     ['AttributeTypes', 'attributeTypes', [
       { name: 'ID', displayName: 'Identifier', defaultType: 'int' },
       { name: 'Label', displayName: 'Label', defaultType: 'text' },
@@ -77,9 +77,10 @@ export function seedMetadataFixture(fixture) {
     ['DataSources', 'dataSources', [{
       name: 'FixtureSource', type: 'FixtureSourceType',
       extendedProperties: { path: csvRoot, protocol: 'file', has_header: true, authMode: 'no_auth' },
+      properties: [],
     }]],
     ['DataProducts', 'dataProducts', [{
-      name: 'Sales', dataModules: [{ name: 'SalesModule' }],
+      name: 'Sales', properties: [], dataModules: [{ name: 'SalesModule', properties: [] }],
     }]],
     ['Properties', 'properties', [{
       name: 'Tier', displayName: 'Tier', scopes: [

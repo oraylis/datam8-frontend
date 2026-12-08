@@ -187,8 +187,9 @@ export async function interleavedEditorSaves(page, fixture, model, report) {
       [entityFile(customer), entityFile(renamedEntity), renamedFunction]),
     entityType: 'Function',
   }, async () => {
-    await code.fill(entityCode);
+    await fillAndBlur(code, entityCode);
     await button(page, 'Overview').click();
+    await expect(page.getByPlaceholder('Entity name', { exact: true })).toBeVisible();
     await fillAndBlur(page.getByPlaceholder('Entity name', { exact: true }), renamedEntity.name);
   }, async () => {
     await waitFor(() => model.read(renamedEntity).id).toBe(customer.id);

@@ -1524,7 +1524,7 @@ export function AppShell() {
             const baseResult = applyBaseNameRenamesToBaseEntities(baseEntities, detected, renames);
             const folderResult = applyBaseNameRenamesToFolderEntities(folderEntities, detected, renames, moduleRenames);
 
-            if (moduleRenames.length > 0) {
+            if (renames.length > 0 || moduleRenames.length > 0) {
               for (const entry of folderResult.updatedEntities) {
                 const previousFolder = folderEntities.find(
                   (candidate) => normalizeFolderPath(candidate.folderPath || "") === normalizeFolderPath(entry.folderPath || ""),

@@ -146,7 +146,7 @@ async function sources(page, model, report, entity, target, base) {
     { property: base.property, value: base.propertyValue },
   ]));
   await measureRequired(report, operation('add-mapping'), () => button(source, 'Add Mapping').click(), async () => {
-    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'PrimaryKey' }]);
+    await waitFor(() => read()?.mapping).toMatchObject([{ sourceName: 'CustomerId', targetName: 'CustomerCode' }]);
   });
   await measureRequired(report, operation('assign-mapping-property'), async () => {
     await assignProperty(page, base.property, base.propertyValue, 'Add mapping property', source.locator('.entity-mapping-table').last());
@@ -208,7 +208,7 @@ async function relationships(page, model, report, entity, target) {
     await expect(relationship).toBeVisible();
     await waitFor(read).toMatchObject({
       targetLocation: target.id,
-      attributes: [{ sourceName: 'PrimaryKey', targetName: model.read(target).attributes[0].name }],
+      attributes: [{ sourceName: 'CustomerCode', targetName: model.read(target).attributes[0].name }],
     });
   });
   await measureRequired(report, operation('edit-mapping'), async () => {
@@ -226,14 +226,14 @@ async function relationships(page, model, report, entity, target) {
     await button(page, 'Add relationship').click();
     await page.getByRole('menuitem', { name: 'External relationship', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add External Relationship' });
-    await choose(page, dialog.getByRole('combobox'), 'FixtureSource');
+    await choose(page, dialog.getByRole('combobox'), 'LifecycleSource');
     await dialog.getByPlaceholder('dbo.Customer, API path, etc.').fill('fixture/customer_lookup.csv');
     await button(dialog, 'Add Mapping').click();
     await dialog.getByPlaceholder('Target column').fill('CustomerKey');
     await button(dialog, 'Save').click();
   }, () => waitFor(read).toMatchObject({
-    targetLocation: 'fixture/customer_lookup.csv', dataSource: 'FixtureSource',
-    attributes: [{ sourceName: 'PrimaryKey', targetName: 'CustomerKey' }],
+    targetLocation: 'fixture/customer_lookup.csv', dataSource: 'LifecycleSource',
+    attributes: [{ sourceName: 'CustomerCode', targetName: 'CustomerKey' }],
   }));
   await measureRequired(report, operation('edit-external'), async () => {
     await relationship.getByTitle('Open details', { exact: true }).click();
@@ -344,9 +344,15 @@ async function moveSelectedEntities(page, fixture, report, entities, targetFolde
 
 export async function deleteSelectedLifecycleEntities(page, fixture, report, entities) {
   const files = entities.map(entityFile);
+  const retainedEntity = fixture.lifecycleArchiveEntity;
+  const retainedEntityFile = retainedEntity && entityFile(retainedEntity);
+  const retainedEntityBefore = retainedEntityFile
+    ? readJson(fixturePath(fixture, retainedEntityFile))
+    : undefined;
   await measureRequired(report, {
     operation: 'multi-select-delete', entityType: 'Model entities',
-    entity: entities.map(entity => entity.name).join(', '), files,
+    entity: entities.map(entity => entity.name).join(', '),
+    files: retainedEntityFile ? [...files, retainedEntityFile] : files,
     details: { count: entities.length },
   }, async () => {
     await modelNavigation(page, entities[0].name);
@@ -366,6 +372,9 @@ export async function deleteSelectedLifecycleEntities(page, fixture, report, ent
       await expect(button(page.locator('.tree--model'), entity.name)).toHaveCount(0);
       fixture.entities.delete(entity.name);
     }
+    if (retainedEntityFile) {
+      await waitFor(() => readJson(fixturePath(fixture, retainedEntityFile))).toEqual(retainedEntityBefore);
+    }
   });
 }
 
@@ -374,13 +383,13 @@ async function importLocalCsv(page, fixture, report) {
   const file = entityFile(entity);
   const imported = await report.measure({
     operation: 'import-local-csv', entityType: 'Model entity import', entity: entity.name,
-    files: [file], details: { dataSource: 'FixtureSource', source: 'customers.csv' },
+    files: [file], details: { dataSource: 'LifecycleSource', source: 'customers.csv' },
   }, async () => {
     await modelNavigation(page);
     await page.getByTitle('Add Entity', { exact: true }).click();
     const wizard = page.getByRole('dialog', { name: 'Create Model Entity' });
     await wizard.getByRole('tab', { name: 'Import from Source' }).click();
-    await choose(page, wizard.getByRole('combobox'), 'FixtureSource');
+    await choose(page, wizard.getByRole('combobox'), 'LifecycleSource');
     await button(wizard, 'Load Tables').click();
     await expect(wizard.getByRole('checkbox')).toHaveCount(1);
     await wizard.getByRole('checkbox').first().check();
@@ -393,7 +402,7 @@ async function importLocalCsv(page, fixture, report) {
     await expect(page.getByRole('dialog', { name: 'Create Model Entity' })).toBeHidden({ timeout: 30_000 });
     await waitFor(() => readJson(fixturePath(fixture, file))).toMatchObject({
       name: entity.name,
-      sources: [{ dataSource: 'FixtureSource', sourceLocation: 'customers.csv' }],
+      sources: [{ dataSource: 'LifecycleSource', sourceLocation: 'customers.csv' }],
       attributes: [{ name: 'customer_id' }, { name: 'full_name' }],
     });
     entity.id = readJson(fixturePath(fixture, file)).id;

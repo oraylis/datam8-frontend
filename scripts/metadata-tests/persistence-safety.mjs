@@ -30,7 +30,7 @@ export async function externalFileConflict({ page, fixture, model, report, resta
     expect(error.code).toBe('conflict');
     expect(error.details.files.map(value => path.normalize(value))).toContain(path.normalize(file));
     expect(fs.readFileSync(file)).toEqual(externalBytes);
-    await expect(page.locator('.sidebar__save-pill--failed')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Files changed on disk');
     await expect(page.locator('.worktab--active .worktab__dot')).toBeVisible();
     await expect(description).toHaveValue(draft);
   });

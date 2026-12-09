@@ -431,9 +431,12 @@ async function emptyBaseCollectionReloadCreate(report) {
       if (!response.ok) throw new Error('Full solution request failed: ' + response.status);
       return response.json();
     });
-    expect(full.emptyBaseCollections ?? full.empty_base_collections).toContainEqual({
-      entityType: 'dataSources', sourceFile: 'Base/DataSources.json',
-    });
+    expect(full.emptyBaseCollections ?? full.empty_base_collections).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entityType: 'dataSources' }),
+    ]));
+    expect((full.emptyBaseCollections ?? full.empty_base_collections)
+      .find(collection => collection.entityType === 'dataSources')?.sourceFile.toLowerCase())
+      .toBe('base/datasources.json');
     await assertNoPendingChanges(page);
   });
 

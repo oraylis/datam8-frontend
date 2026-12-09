@@ -6,6 +6,8 @@ import { deepEqual } from "../../../../../shared/utils/deepEqual";
 import { reindexRecordAfterMove } from "./transformationSourceMaps";
 import { renameFunctionSource, saveFunctionSource } from "../../../../../shared/desktop/functionSourceBridge";
 import { flushAutosave, resolveQueuedPersistAfterSave } from "./autosaveScheduling";
+import { useErrorSurface } from "../../../../../shared/ui/ErrorSurface";
+import { compactErrorMessage } from "../../../../../shared/api/errorMessage";
 
 const newTransformId = () => globalThis.crypto?.randomUUID?.() ?? `tr-${Date.now()}-${Math.random()}`;
 const cloneDeep = <T,>(value: T): T => JSON.parse(JSON.stringify(value ?? null));
@@ -242,6 +244,7 @@ export const useEntityState = ({
   setEntityDraft,
   onSaveNotification,
 }: EntityStateParams) => {
+  const { showError, clearError } = useErrorSurface();
   const originalRef = useRef<any | null>(null);
   const originalRelRef = useRef<string | null>(null);
   const pendingSelfSaveAckRef = useRef<ModelEntity | null>(null);
@@ -426,6 +429,10 @@ export const useEntityState = ({
     changeRevisionRef.current = 0;
     setChangeRevision(0);
   }, [selectedEntity?.relPath]);
+
+  useEffect(() => {
+    clearError("autosave:model");
+  }, [clearError, selectedEntity?.relPath]);
 
   const normalizeAttributes = useCallback(
     (list: any[], opts?: { forSave?: boolean }) => {
@@ -812,10 +819,11 @@ export const useEntityState = ({
         pendingPersistRevisionRef.current = 0;
         setSaveStatus("idle");
         setSaveError(null);
+        clearError("autosave:model");
       }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [buildDraftContent, selectedEntity, transformSourceDirty]);
+  }, [buildDraftContent, clearError, selectedEntity, transformSourceDirty]);
 
   useEffect(() => {
     if (!selectedEntity || originalRelRef.current !== selectedEntity.relPath || !baselineReadyRef.current) return;
@@ -875,8 +883,11 @@ export const useEntityState = ({
     try {
       const draft = buildDraftContent({ forSave: true });
       if (!draft || draft === "parse-error") {
+        const message = "Please fix JSON before saving.";
         setSaveStatus("error");
-        setSaveError("Please fix JSON before saving.");
+        setSaveError(message);
+        showError("autosave:model", { title: "Model autosave blocked", description: message });
+        entityDirtyRef.current = true;
         onDirtyEntity(selectedEntity.relPath, true);
         return false;
       }
@@ -953,6 +964,7 @@ export const useEntityState = ({
         onDirtyEntity(savedRelPath, false);
       }
       setSaveStatus("success");
+      clearError("autosave:model");
       setTimeout(() => setSaveStatus("idle"), 1500);
       console.log(`[DataM8] Entity saved: ${savedRelPath}`);
       onSaveNotification?.("saved");
@@ -960,10 +972,12 @@ export const useEntityState = ({
     } catch (err) {
       pendingSelfSaveAckRef.current = null;
       console.error("[DataM8] Entity save failed:", err);
+      const message = compactErrorMessage(err instanceof Error ? err.message : err, "Save failed.");
       setSaveStatus("error");
-      setSaveError((err as Error).message);
+      setSaveError(message);
+      showError("autosave:model", { title: "Model save failed", description: message });
+      entityDirtyRef.current = true;
       onDirtyEntity(savedRelPath, true);
-      onSaveNotification?.("failed");
       return false;
     }
   }, [
@@ -976,6 +990,8 @@ export const useEntityState = ({
     transformSourceCache,
     transformSourceDirty,
     transformations,
+    showError,
+    clearError,
   ]);
 
   const persistNow = useCallback(

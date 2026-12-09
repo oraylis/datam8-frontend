@@ -74,13 +74,25 @@ export async function getEntities(locator = "/"): Promise<EntityResponseItem[]> 
   return Array.isArray(payload?.items) ? payload.items : [];
 }
 
-export async function patchEntity(locator: string, patch: JsonRecord, opts?: { save?: boolean }): Promise<EntityResponseItem | undefined> {
+export async function patchEntity(
+  locator: string,
+  patch: JsonRecord,
+  opts?: { save?: boolean; replaceExtraFields?: boolean; deleteExtraFields?: string[] },
+): Promise<EntityResponseItem | undefined> {
   return patchEntityInternal(locator, patch, opts ?? { save: true });
 }
 
-async function patchEntityInternal(locator: string, patch: JsonRecord, opts?: { save?: boolean }): Promise<EntityResponseItem | undefined> {
+async function patchEntityInternal(
+  locator: string,
+  patch: JsonRecord,
+  opts?: { save?: boolean; replaceExtraFields?: boolean; deleteExtraFields?: string[] },
+): Promise<EntityResponseItem | undefined> {
   const normalized = locator.startsWith("/") ? locator : `/${locator}`;
-  const response = await fetch(`${apiBase}/entities${normalized}`, {
+  const params = new URLSearchParams();
+  if (opts?.replaceExtraFields) params.set("replaceExtraFields", "true");
+  opts?.deleteExtraFields?.forEach((name) => params.append("deleteExtraFields", name));
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const response = await fetch(`${apiBase}/entities${normalized}${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

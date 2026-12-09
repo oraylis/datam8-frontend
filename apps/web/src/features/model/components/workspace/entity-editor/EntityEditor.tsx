@@ -1,7 +1,7 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PropertyAssignment } from "@datam8/types";
-import { Alert, AlertDescription, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Textarea } from "@datam8/ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Textarea } from "@datam8/ui";
 import { Check, ChevronDown, Minus, X } from "lucide-react";
 import type { EntitySection, ModelEntity, PropertyOption } from "../../../model-types";
 import { ActionButton } from "../common/ActionButton";
@@ -569,7 +569,6 @@ export const EntityEditor = (props: EntityEditorProps) => {
         }
       />
       <div className="panel__body panel__body--entity-editor" onBlurCapture={handleTextFieldBlurCapture}>
-        {props.saveError ? <Alert variant="destructive"><AlertDescription>{props.saveError}</AlertDescription></Alert> : null}
         {mode === "form" ? (
           <>
             <div className="section-nav-row entity-section-nav-row">

@@ -432,7 +432,7 @@ async function emptyBaseCollectionReloadCreate(report) {
       return response.json();
     });
     expect(full.emptyBaseCollections ?? full.empty_base_collections).toContainEqual({
-      entityType: 'dataSources', sourceFile: 'base/DataSources.json',
+      entityType: 'dataSources', sourceFile: 'Base/DataSources.json',
     });
     await assertNoPendingChanges(page);
   });
@@ -470,7 +470,7 @@ async function correctAttributeTypeNameCollision(report, original) {
     await button(page.locator('.sidebar__scrollable'), 'Attribute Types').click();
     const editor = page.locator('.base-editor');
     await page.getByRole('table', { name: 'Base items', exact: true }).getByTitle('EMail', { exact: true }).click();
-    await fillAndBlur(field(editor, 'Display Name *'), 'EMail collision probe');
+    await fillAndBlur(field(editor, 'Name *'), 'email');
     const collisionError = page.getByRole('alert').filter({ hasText: 'Base autosave blocked' });
     await expect(collisionError).toContainText('Attribute Type names must be unique. Duplicates: email.');
     await fillAndBlur(field(editor, 'Name *'), 'ElectronicMail');
@@ -482,7 +482,7 @@ async function correctAttributeTypeNameCollision(report, original) {
     expect(readJson(absolute).attributeTypes.map(item => item.name)).not.toContain('EMail');
     await expect(page.getByRole('alert').filter({ hasText: 'Base autosave blocked' })).toHaveCount(0);
     await waitFor(() => readJson(absolute).attributeTypes.find(item => item.name === 'ElectronicMail'))
-      .toMatchObject({ displayName: 'EMail collision probe', defaultType: 'string' });
+      .toMatchObject({ displayName: 'EMail', defaultType: 'string' });
     await assertNoPendingChanges(page);
   });
   original.attributeTypes = structuredClone(readJson(absolute).attributeTypes);

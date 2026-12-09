@@ -12,12 +12,17 @@ import { isPersistenceRequest, isWrite, operationTiming, round, stats } from './
 
 const exec = promisify(execFile);
 
-function fileStamps(roots) {
+function fileStamps(roots, exclusions = []) {
   const snapshot = new Map();
   for (const [prefix, root] of Object.entries(roots)) {
     if (!fs.existsSync(root)) continue;
     for (const relative of filesIn(root)) {
-      const file = fs.statSync(path.join(root, relative), { bigint: true, throwIfNoEntry: false });
+      const absolute = path.join(root, relative);
+      if (prefix === '' && exclusions.some(exclusion => {
+        const fromExcludedRoot = path.relative(exclusion, absolute);
+        return fromExcludedRoot === '' || (!fromExcludedRoot.startsWith('..') && !path.isAbsolute(fromExcludedRoot));
+      })) continue;
+      const file = fs.statSync(absolute, { bigint: true, throwIfNoEntry: false });
       if (file) snapshot.set(prefix + relative, file.size + ':' + file.mtimeNs + ':' + file.ctimeNs);
     }
   }
@@ -56,6 +61,7 @@ export function createReport(directory, configuration, fixture, started) {
     'Model/': fixture.modelRoot,
     'external-output/': fixture.externalOutput,
   };
+  const rootExclusions = fixture.reportRootExclusions ?? [];
   const operations = [];
   const runErrors = [];
   const memory = [];
@@ -67,7 +73,7 @@ export function createReport(directory, configuration, fixture, started) {
   const tokens = new Set();
   let active;
   let traceNumber = 0;
-  let previousFiles = fileStamps(roots);
+  let previousFiles = fileStamps(roots, rootExclusions);
   const hashes = new Map([...previousFiles.keys()].map(file => [file, hash(file)]));
 
   function hash(file) {
@@ -76,7 +82,7 @@ export function createReport(directory, configuration, fixture, started) {
   }
 
   function assertUnchangedFiles() {
-    const current = fileStamps(roots);
+    const current = fileStamps(roots, rootExclusions);
     expect([...current.keys()].sort(), 'Persisted file inventory').toEqual([...hashes.keys()].sort());
     expect([...current.keys()].filter(file => hash(file) !== hashes.get(file)),
       'File contents changed outside an observed operation').toEqual([]);
@@ -87,7 +93,7 @@ export function createReport(directory, configuration, fixture, started) {
   }
 
   function rebaseline() {
-    previousFiles = fileStamps(roots);
+    previousFiles = fileStamps(roots, rootExclusions);
     hashes.clear();
     for (const file of previousFiles.keys()) hashes.set(file, hash(file));
   }
@@ -229,7 +235,7 @@ export function createReport(directory, configuration, fixture, started) {
       row.verificationMs = round(performance.now() - Math.max(row.uiEnded, persistenceEnd));
       if (expectedError) expect(row.expectedFailure, 'Expected one backend error').toBeDefined();
       expect(events.slice(eventIndex), 'Unexpected backend failures or renderer exceptions').toEqual([]);
-      const after = fileStamps(roots);
+      const after = fileStamps(roots, rootExclusions);
       row.changedFiles = changedFiles(previousFiles, after);
       if (row.changedFiles.length && row.requests.some(isWrite)) {
         row.persistenceObservedAt = performance.now();
@@ -251,7 +257,7 @@ export function createReport(directory, configuration, fixture, started) {
         events.push({ type: 'settle-error', message: redact(settleError.message) });
       }
       try {
-        const after = fileStamps(roots);
+        const after = fileStamps(roots, rootExclusions);
         row.changedFiles ??= changedFiles(previousFiles, after);
         previousFiles = after;
         for (const file of [...hashes.keys()]) if (!after.has(file)) hashes.delete(file);
@@ -306,8 +312,8 @@ export function createReport(directory, configuration, fixture, started) {
     const summary = [
       '# Desktop metadata ' + configuration.suite,
       '',
-      '**' + (error ? 'Failed' : 'Passed') + '** · ' + configuration.initialModelEntities +
-        ' sales entities · ' + measurements.filter(row => row.status === 'passed').length + '/' + measurements.length +
+      '**' + (error ? 'Failed' : 'Passed') + '** · ' + configuration.initialModelEntities + ' ' +
+        (configuration.subjectLabel ?? 'sales entities') + ' · ' + measurements.filter(row => row.status === 'passed').length + '/' + measurements.length +
         ' operations passed · ' + durationMs + ' ms',
       '',
       '**Frontend:** ' + configuration.runtime.frontend + ' · **Generator:** ' + configuration.runtime.generator +

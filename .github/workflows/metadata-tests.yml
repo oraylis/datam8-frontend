@@ -32,6 +32,14 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Checkout pinned DataM8 Sample Solution
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: oraylis/datam8-sample-solution
+          ref: a68b91ff975b989e172a8d52fecd5646ca91031a
+          path: sample-solution-test-source
+          persist-credentials: false
+
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
@@ -80,6 +88,14 @@ jobs:
         continue-on-error: true
         run: node scripts/test-desktop-metadata.mjs --persistence
 
+      - name: Run Existing Sample Solution compatibility
+        id: sample_compatibility
+        if: always()
+        continue-on-error: true
+        env:
+          DATAM8_SAMPLE_SOLUTION_PATH: sample-solution-test-source
+        run: node scripts/test-desktop-sample-compatibility.mjs
+
       - name: Run Desktop workspace regression
         id: workspace
         if: always()
@@ -122,6 +138,7 @@ jobs:
         env:
           LIFECYCLE: ${{ steps.lifecycle.outcome }}
           PERSISTENCE: ${{ steps.persistence.outcome }}
+          SAMPLE_COMPATIBILITY: ${{ steps.sample_compatibility.outcome }}
           WORKSPACE: ${{ steps.workspace.outcome }}
           GENERATOR: ${{ steps.generator.outcome }}
           FRONTEND: ${{ steps.frontend.outcome }}
@@ -129,6 +146,7 @@ jobs:
           $results = [ordered]@{
             'Sales metadata lifecycle' = $env:LIFECYCLE
             'Persistence safety' = $env:PERSISTENCE
+            'Existing Sample Solution compatibility' = $env:SAMPLE_COMPATIBILITY
             'Desktop workspace' = $env:WORKSPACE
             'Generator persistence' = $env:GENERATOR
             'Frontend and helpers' = $env:FRONTEND

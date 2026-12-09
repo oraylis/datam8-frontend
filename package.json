@@ -34,6 +34,7 @@
     "test:desktop:dev": "node scripts/test-dev-desktop.mjs",
     "test:desktop:workspaces": "npm --workspace apps/desktop run build && npm run build:web:electron && node scripts/test-desktop-workspaces.mjs",
     "test:desktop:metadata": "npm --workspace apps/desktop run build && npm run build:web:electron && node scripts/test-desktop-metadata.mjs",
+    "test:desktop:metadata:sample": "node scripts/test-desktop-sample-compatibility.mjs",
     "test:desktop:functions": "npm --workspace apps/desktop run build && npm run build:web:electron && node --test scripts/function-files.test.mjs",
     "test:e2e:sample": "node scripts/test-sample.mjs"
   },

@@ -117,7 +117,9 @@ test('Desktop reload commands and solution detection preserve the active solutio
     const description = page.getByPlaceholder('Describe this entity');
     await page.route('**/entities/**', route => route.fulfill({ status: 503, json: { message: 'Test save failure' } }));
     await description.fill('Unsaved edit'); await description.press('Tab');
-    await expect(page.locator('.sidebar__save-pill--failed')).toBeVisible();
+    const saveError = page.locator('.error-surface');
+    await expect(saveError).toBeVisible();
+    await expect(saveError).toContainText('Test save failure');
     for (const label of ['Reload', 'Force Reload']) {
       requests.length = 0;
       await menu(label);

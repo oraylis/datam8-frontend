@@ -246,12 +246,23 @@ function normalizePayload(payload: any): LoadedSolution {
     payload?.solution?.folder_entities ??
     [];
 
+  const emptyCollections = payload?.emptyBaseCollections ?? payload?.empty_base_collections ?? [];
   const usesWrapperFormat = (baseSource || []).some(
     (entry: any) => !!entry && typeof entry === "object" && ("source_file" in entry || "sourceFile" in entry) && ("entity" in entry),
-  );
+  ) || (Array.isArray(emptyCollections) && emptyCollections.length > 0);
 
   const groupedBaseByRelPath = new Map<string, BaseEntityContent & { type?: string }>();
   if (usesWrapperFormat) {
+    for (const collection of emptyCollections) {
+      const entityType = `${collection?.entityType ?? collection?.entity_type ?? ""}`;
+      const relPath = deriveRelPathFromSourceFile(collection, modelPath, basePath) || "";
+      if (!entityType || !relPath) continue;
+      const key = baseArrayKeyByEntityType(entityType);
+      groupedBaseByRelPath.set(relPath, {
+        type: entityType,
+        [key]: [],
+      } as BaseEntityContent & { type?: string });
+    }
     for (const entry of baseSource || []) {
       const relPath = deriveRelPathFromSourceFile(entry, modelPath, basePath) || entry?.relPath || entry?.path || "";
       if (!relPath) continue;

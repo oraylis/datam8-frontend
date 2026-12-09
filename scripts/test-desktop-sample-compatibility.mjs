@@ -16,8 +16,8 @@ import {
 
 const SAMPLE_COMMIT = 'a68b91ff975b989e172a8d52fecd5646ca91031a';
 const SOLUTION_FILE = 'ORAYLISDatabricksSample.dm8s';
-const ENTITY_FILE = 'Model/030-Curated/MasterData/Customer/DimCustomer.json';
-const FUNCTION_FILE = 'Model/030-Curated/MasterData/Customer/DimCustomer/DimCustomer.py';
+let ENTITY_FILE = 'Model/030-Curated/MasterData/Customer/DimCustomer.json';
+let FUNCTION_FILE = 'Model/030-Curated/MasterData/Customer/DimCustomer/DimCustomer.py';
 const FOLDER_FILE = 'Model/010-Stage/AdventureWorks/.properties.json';
 const ATTRIBUTE_TYPES_FILE = 'Base/AttributeTypes.json';
 const DATA_TYPES_FILE = 'Base/DataTypes.json';
@@ -121,9 +121,16 @@ function assertGenerationWrites(before, after, outputPrefix, extraFiles = []) {
     .sort(), 'Generation changed files outside its output and the expected pending edit').toEqual([]);
 }
 
-function assertGeneratedOutput(outputRoot) {
-  expect(fs.statSync(path.join(outputRoot, 'manifest.json')).size).toBeGreaterThan(0);
-  expect(fs.statSync(path.join(outputRoot, 'schemas', 'schema.yml')).size).toBeGreaterThan(0);
+function assertGeneratedOutput(target, outputRoot) {
+  const requiredFiles = {
+    databricks: ['manifest.json', 'schemas/schema.yml'],
+    powerbi: ['database.tmdl', 'model.tmdl'],
+    docs: ['index.md', 'diagrams/entity-relationships.drawio'],
+  }[target];
+  expect(requiredFiles, 'Configured offline target').toBeDefined();
+  for (const relative of requiredFiles) {
+    expect(fs.statSync(path.join(outputRoot, ...relative.split('/'))).size, target + ' output ' + relative).toBeGreaterThan(0);
+  }
 }
 
 function comparableAttributes(attributes) {
@@ -131,6 +138,16 @@ function comparableAttributes(attributes) {
     ...attribute,
     ...(refactorNames?.length ? { refactorNames } : {}),
   }));
+}
+
+async function assertNoPendingChanges(page) {
+  const pending = await page.evaluate(async () => {
+    const response = await fetch(window.desktop.apiBase + '/model/unsaved');
+    if (!response.ok) throw new Error('Pending change check failed: ' + response.status);
+    return response.json();
+  });
+  expect(pending).toEqual({ count: 0, changed: [], deleted: [] });
+  await expect(page.locator('.worktab__dot')).toHaveCount(0);
 }
 
 function editedFunctionCode(original) {
@@ -277,6 +294,7 @@ async function editBaseItem(report, original) {
   }, async () => {
     await waitFor(() => readJson(path.join(solutionRoot, ...DATA_TYPES_FILE.split('/'))).dataTypes
       .find(item => item.name === 'string')?.displayName).toBe('Unicode String Compatibility Check');
+    await assertNoPendingChanges(page);
   });
 }
 
@@ -296,6 +314,7 @@ async function editEntity(report, original) {
       const expected = key === 'attributes' ? comparableAttributes(original.entity[key]) : original.entity[key];
       expect(actual, 'Existing entity ' + key + ' references').toEqual(expected);
     }
+    await assertNoPendingChanges(page);
   });
 }
 
@@ -313,7 +332,155 @@ async function editFunction(report, original) {
     const entity = readJson(path.join(solutionRoot, ...ENTITY_FILE.split('/')));
     expect(entity.transformations).toEqual(original.entity.transformations);
     await expect(page.locator('.entity-transformations-table .value-row').first().locator('textarea')).toHaveValue(updatedCode);
+    await assertNoPendingChanges(page);
   });
+}
+
+async function renameExistingFunction(report, original) {
+  const oldFunctionFile = FUNCTION_FILE;
+  const oldName = original.entity.transformations[0].name;
+  const newName = 'transform_customer_dimension_compatibility';
+  const newFunctionFile = oldFunctionFile.replace(/[^/]+\.py$/, newName + '.py');
+  await measureRequired(report, {
+    operation: 'rename-existing-function', entityType: 'Function', entity: oldName,
+    files: [ENTITY_FILE, oldFunctionFile, newFunctionFile],
+  }, async () => {
+    await selectModel(page, 'DimCustomer');
+    await button(page, 'Transformations').click();
+    const step = page.locator('.entity-transformations-table .value-row').first();
+    await fillAndBlur(step.locator('input').first(), newName);
+  }, async () => {
+    await waitFor(() => readJson(path.join(solutionRoot, ...ENTITY_FILE.split('/'))).transformations[0])
+      .toMatchObject({ name: newName, function: { source: 'DimCustomer/' + newName + '.py' } });
+    await waitFor(() => fs.readFileSync(path.join(solutionRoot, ...newFunctionFile.split('/')), 'utf8').replace(/\r\n/g, '\n'))
+      .toBe(editedFunctionCode(original));
+    await waitFor(() => fs.existsSync(path.join(solutionRoot, ...oldFunctionFile.split('/')))).toBe(false);
+    await assertNoPendingChanges(page);
+  });
+  FUNCTION_FILE = newFunctionFile;
+  original.entity.transformations = structuredClone(readJson(path.join(solutionRoot, ...ENTITY_FILE.split('/'))).transformations);
+}
+
+async function moveExistingEntityWithFunction(report, original) {
+  const oldEntityFile = ENTITY_FILE;
+  const oldFunctionFile = FUNCTION_FILE;
+  const folder = '030-Curated/MasterData';
+  const newEntityFile = 'Model/' + folder + '/DimCustomer.json';
+  const newFunctionFile = 'Model/' + folder + '/DimCustomer/' + path.posix.basename(oldFunctionFile);
+  await measureRequired(report, {
+    operation: 'move-existing-entity-and-function', entityType: 'Model entity', entity: 'DimCustomer',
+    files: [oldEntityFile, newEntityFile, oldFunctionFile, newFunctionFile],
+    details: { from: '030-Curated/MasterData/Customer', to: folder },
+  }, async () => {
+    await selectModel(page, 'DimCustomer');
+    await button(page.locator('.tree--model'), 'DimCustomer').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /^Move to/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Move entity', exact: true });
+    await dialog.getByPlaceholder('No folder selected').fill(folder);
+    await button(dialog, 'Move').click();
+  }, async () => {
+    const moved = path.join(solutionRoot, ...newEntityFile.split('/'));
+    await waitFor(() => readJson(moved)).toMatchObject({ id: original.entity.id, name: 'DimCustomer' });
+    await waitFor(() => fs.existsSync(path.join(solutionRoot, ...newFunctionFile.split('/')))).toBe(true);
+    await waitFor(() => fs.existsSync(path.join(solutionRoot, ...oldEntityFile.split('/')))).toBe(false);
+    await waitFor(() => fs.existsSync(path.join(solutionRoot, ...oldFunctionFile.split('/')))).toBe(false);
+    expect(readJson(moved).transformations).toEqual(original.entity.transformations);
+    expect(fs.readFileSync(path.join(solutionRoot, ...newFunctionFile.split('/')), 'utf8').replace(/\r\n/g, '\n'))
+      .toBe(editedFunctionCode(original));
+    await assertNoPendingChanges(page);
+  });
+  ENTITY_FILE = newEntityFile;
+  FUNCTION_FILE = newFunctionFile;
+  original.entity = readJson(path.join(solutionRoot, ...ENTITY_FILE.split('/')));
+}
+
+async function emptyBaseCollectionReloadCreate(report) {
+  const file = 'Base/DataSources.json';
+  const absolute = path.join(solutionRoot, ...file.split('/'));
+  const dataSources = () => readJson(absolute).dataSources;
+  await measureRequired(report, {
+    operation: 'delete-last-base-item', entityType: 'Data Sources', entity: 'AdventureWorks', files: [file],
+    details: 'The pinned sample references a placeholder secret that is intentionally unavailable offline.',
+    expectedError: event => event.path === '/secrets/check' && event.status === 404,
+  }, async () => {
+    await page.getByRole('tab', { name: 'Base', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
+    await button(page.locator('.sidebar__scrollable'), 'Data Sources').click();
+    const sourceRow = page.getByRole('table', { name: 'Base items', exact: true }).getByTitle('Adventure Works Demo Database', { exact: true });
+    await sourceRow.hover();
+    await page.getByLabel('Delete Adventure Works Demo Database', { exact: true }).click();
+  }, async () => {
+    await waitFor(() => readJson(absolute)).toEqual({ type: 'dataSources', dataSources: [] });
+    await assertNoPendingChanges(page);
+  });
+
+  await measureRequired(report, {
+    operation: 'reload-empty-base-collection', entityType: 'Data Sources', entity: 'DataSources.json', files: [file],
+  }, async () => {
+    const loaded = page.waitForResponse(response => new URL(response.url()).pathname === '/solution/full' &&
+      response.request().method() === 'GET' && response.status() === 200, { timeout: 60_000 });
+    await Promise.all([loaded, page.getByTitle('Reload', { exact: true }).click()]);
+    await page.getByRole('tab', { name: 'Base', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
+    await button(page.locator('.sidebar__scrollable'), 'Data Sources').click();
+  }, async () => {
+    await expect(page.getByRole('table', { name: 'Base items', exact: true }).locator('.base-list-table__row')).toHaveCount(0);
+    await expect(button(page.locator('.base-grid'), 'Add')).toBeVisible();
+    const full = await page.evaluate(async () => {
+      const response = await fetch(window.desktop.apiBase + '/solution/full');
+      if (!response.ok) throw new Error('Full solution request failed: ' + response.status);
+      return response.json();
+    });
+    expect(full.emptyBaseCollections ?? full.empty_base_collections).toContainEqual({
+      entityType: 'dataSources', sourceFile: 'base/DataSources.json',
+    });
+    await assertNoPendingChanges(page);
+  });
+
+  await measureRequired(report, {
+    operation: 'create-in-empty-base-collection', entityType: 'Data Sources', entity: 'DataSource1', files: [file],
+  }, async () => {
+    await button(page.locator('.base-grid'), 'Add').click();
+  }, async () => {
+    await waitFor(dataSources).toMatchObject([{ name: 'DataSource1', type: 'SQLServer' }]);
+    expect(dataSources()).toHaveLength(1);
+    await assertNoPendingChanges(page);
+  });
+
+  await measureRequired(report, {
+    operation: 'rename-recreated-base-item', entityType: 'Data Sources', entity: 'DataSource1', files: [file],
+  }, async () => {
+    await fillAndBlur(field(page.locator('.base-editor'), 'Name *'), 'AdventureWorks');
+  }, async () => {
+    await waitFor(dataSources).toMatchObject([{ name: 'AdventureWorks', type: 'SQLServer' }]);
+    expect(dataSources()).toHaveLength(1);
+    await assertNoPendingChanges(page);
+  });
+}
+
+async function correctAttributeTypeNameCollision(report, original) {
+  const file = ATTRIBUTE_TYPES_FILE;
+  const absolute = path.join(solutionRoot, ...file.split('/'));
+  await measureRequired(report, {
+    operation: 'rename-existing-colliding-attribute-type', entityType: 'Attribute Types', entity: 'EMail', files: [file],
+    details: 'Rename the case-insensitive duplicate through the editor so the existing collection becomes valid.',
+  }, async () => {
+    await page.getByRole('tab', { name: 'Base', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
+    await button(page.locator('.sidebar__scrollable'), 'Attribute Types').click();
+    const editor = page.locator('.base-editor');
+    await page.getByRole('table', { name: 'Base items', exact: true }).getByTitle('EMail', { exact: true }).click();
+    await fillAndBlur(field(editor, 'Name *'), 'ElectronicMail');
+  }, async () => {
+    await waitFor(() => readJson(absolute).attributeTypes.find(item => item.name === 'ElectronicMail'))
+      .toMatchObject({ displayName: 'EMail', defaultType: 'string' });
+    expect(readJson(absolute).attributeTypes.map(item => item.name)).toContain('email');
+    expect(readJson(absolute).attributeTypes.map(item => item.name)).toContain('ElectronicMail');
+    expect(readJson(absolute).attributeTypes.map(item => item.name)).not.toContain('EMail');
+    await expect(page.getByRole('alert').filter({ hasText: 'Base autosave blocked' })).toHaveCount(0);
+    await assertNoPendingChanges(page);
+  });
+  original.attributeTypes = structuredClone(readJson(absolute).attributeTypes);
 }
 
 async function editFolder(report, original) {
@@ -332,6 +499,7 @@ async function editFolder(report, original) {
       description: 'Existing sample folder saved through the metadata editor',
       properties: original.folder.properties,
     });
+    await assertNoPendingChanges(page);
   });
 }
 
@@ -347,17 +515,21 @@ async function editSettings(report, original) {
     const expected = structuredClone(original.solution);
     expected.generatorTargets.find(target => target.name === 'databricks').outputPath = externalOutput;
     await waitFor(() => readJson(solution)).toEqual(expected);
+    await assertNoPendingChanges(page);
   });
 }
 
-async function generate(report, outputRoot, operation, pendingEntityFile = null) {
+async function generate(report, targetName, outputRoot, operation, pendingEntityFile = null) {
   const panel = page.locator('.generator-panel');
-  const outputPrefix = outputRoot === defaultOutput
-    ? 'solution/' + relativeFile(path.relative(solutionRoot, outputRoot)) + '/'
-    : 'external-output/';
+  const outputPrefix = outputRoot === externalOutput
+    ? 'external-output/'
+    : 'solution/' + relativeFile(path.relative(solutionRoot, outputRoot)) + '/';
   const before = fileSnapshot();
   await button(page, 'Toggle generator').click();
-  await measureRequired(report, { operation, entityType: 'Solution', entity: 'Databricks', diagnostic: true }, async () => {
+  await measureRequired(report, { operation, entityType: 'Solution', entity: targetName, diagnostic: true }, async () => {
+    const targetSelect = panel.getByRole('combobox').nth(0);
+    await targetSelect.click();
+    await page.getByRole('option', { name: targetName, exact: true }).click();
     if (pendingEntityFile) {
       await selectModel(page, 'DimCustomer');
       const description = page.getByPlaceholder('Describe this entity', { exact: true });
@@ -366,9 +538,12 @@ async function generate(report, outputRoot, operation, pendingEntityFile = null)
     }
     await button(panel, 'Generate').click();
   }, async () => {
-    await expect(button(panel, 'Generate')).toBeEnabled({ timeout: 120_000 });
-    await waitFor(() => fs.existsSync(path.join(outputRoot, 'manifest.json'))).toBe(true);
-    assertGeneratedOutput(outputRoot);
+    await expect(button(panel, 'Generate')).toBeEnabled({ timeout: 180_000 });
+    const log = panel.getByTestId('generator-log-output');
+    await expect(log).not.toContainText('Error:');
+    await expect(log).not.toContainText('Generation failed');
+    await waitFor(() => fs.existsSync(outputRoot)).toBe(true);
+    assertGeneratedOutput(targetName, outputRoot);
     const after = fileSnapshot();
     assertGenerationWrites(before, after, outputPrefix, pendingEntityFile ? [
       'solution/' + relativeFile(pendingEntityFile),
@@ -376,8 +551,8 @@ async function generate(report, outputRoot, operation, pendingEntityFile = null)
     if (pendingEntityFile) {
       await waitFor(() => readJson(path.join(solutionRoot, ...pendingEntityFile.split('/'))).description)
         .toBe('Pending sample edit saved by generation');
-      await expect(page.locator('.worktab__dot')).toHaveCount(0);
     }
+    await assertNoPendingChanges(page);
   });
   await button(panel, 'Close generator panel').click();
 }
@@ -399,29 +574,6 @@ async function checkRestart(report, original) {
   });
 }
 
-async function verifyRejectedInvalidAttributeTypeEdit(report, original) {
-  await measureRequired(report, {
-    operation: 'reject-existing-invalid-attribute-type-edit',
-    entityType: 'Attribute Types',
-    entity: 'ID',
-    files: [ATTRIBUTE_TYPES_FILE],
-    details: 'The pinned solution already contains case-insensitive duplicates email and EMail.',
-  }, async () => {
-    await page.getByRole('tab', { name: 'Base', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Filter base entities' }).fill('');
-    await button(page.locator('.sidebar__scrollable'), 'Attribute Types').click();
-    const editor = page.locator('.base-editor');
-    await page.getByRole('table', { name: 'Base items', exact: true }).getByTitle('ID', { exact: true }).click();
-    await fillAndBlur(field(editor, 'Display Name *'), 'Compatibility Identifier');
-  }, async () => {
-    const alert = page.getByRole('alert').filter({ hasText: 'Base autosave blocked' });
-    await expect(alert).toContainText('Attribute Type names must be unique');
-    await expect(alert).toContainText('Duplicates: email');
-    await expect(page.locator('.worktab__dot')).toBeVisible();
-    expect(readJson(path.join(solutionRoot, ...ATTRIBUTE_TYPES_FILE.split('/'))).attributeTypes)
-      .toEqual(original.attributeTypes);
-  });
-}
 
 function loadOriginalState() {
   const entity = readJson(path.join(solutionRoot, ...ENTITY_FILE.split('/')));
@@ -453,21 +605,28 @@ try {
   await openSolution('open-existing-sample-solution');
   await assertPersistedSample();
 
-  await generate(report, defaultOutput, 'generate-unmodified-sample');
+  await generate(report, 'databricks', defaultOutput, 'generate-unmodified-sample');
+  const initialTargets = original.solution.generatorTargets;
+  const outputForTarget = name => path.resolve(solutionRoot, initialTargets.find(target => target.name === name).outputPath);
+  await generate(report, 'powerbi', outputForTarget('powerbi'), 'generate-powerbi-sample');
+  await generate(report, 'docs', outputForTarget('docs'), 'generate-docs-sample');
   await editBaseItem(report, original);
   await editEntity(report, original);
   await editFunction(report, original);
+  await renameExistingFunction(report, original);
+  await moveExistingEntityWithFunction(report, original);
   await editFolder(report, original);
   await editSettings(report, original);
+  await correctAttributeTypeNameCollision(report, original);
   assertPersistedCompatibilityState(original);
-  await generate(report, externalOutput, 'generate-with-pending-changes', ENTITY_FILE);
+  await generate(report, 'databricks', externalOutput, 'generate-with-pending-changes', ENTITY_FILE);
   const pendingState = { ...original, expectedDescription: 'Pending sample edit saved by generation' };
   await reload(report, pendingState);
   await close();
   await checkRestart(report, pendingState);
-  await generate(report, externalOutput, 'regenerate-after-restart');
+  await generate(report, 'databricks', externalOutput, 'regenerate-after-restart');
   assertPersistedCompatibilityState(pendingState);
-  await verifyRejectedInvalidAttributeTypeEdit(report, pendingState);
+  await emptyBaseCollectionReloadCreate(report);
   await close();
 } catch (error) {
   failure = error;

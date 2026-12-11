@@ -1,13 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { _electron, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { desktopFixture } from './desktop-fixture.mjs';
-import { unusedLoopbackPort } from './test-port.mjs';
+import { backendPids, launchDesktopWorkspace, selectSolutionFile } from './desktop-workspace-test-support.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const require = createRequire(path.join(root, 'apps/desktop/package.json'));
 const tempRoot = fs.realpathSync.native(os.tmpdir());
 const temp = fs.mkdtempSync(path.join(tempRoot, 'DataM8 workspace test '));
 if (path.dirname(temp) !== tempRoot) throw new Error('Unexpected test directory');
@@ -25,44 +23,31 @@ fs.writeFileSync(broken, JSON.stringify({ schemaVersion: '2.0.0', modelPath: 42 
 let app, page;
 const logs = [];
 const metrics = [];
-const backendPort = await unusedLoopbackPort();
 try {
-  const env = { ...process.env, VITE_APP_MODE: 'electron', DATAM8_DEVELOPER_TEST_DEBUG: '1',
-    DATAM8_BACKEND_TEST_PORT: String(backendPort),
-    PYTHONPATH: temp,
-    DATAM8_PYTHON_PATH: path.join(root, 'submodules/datam8-generator/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python') };
-  app = await _electron.launch({ executablePath: require('electron'),
-    args: [path.join(root, 'apps/desktop'), `--user-data-dir=${path.join(temp, 'Profile')}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env, timeout: 60_000 });
-  app.process().stdout?.on('data', data => logs.push(String(data))); app.process().stderr?.on('data', data => logs.push(String(data)));
-  await (await app.firstWindow()).waitForLoadState('load');
-  await app.evaluate(async ({ BrowserWindow }, file) => {
-    const window = BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().startsWith('devtools:'));
-    if (!window) throw new Error('Production renderer window not found');
-    window.loadURL = async () => {};
-    window.webContents.stop();
-    window.webContents.closeDevTools();
-    await window.loadFile(file);
-  }, path.join(root, 'apps/web/dist/index.html'));
-  await expect.poll(() => app.windows().some(window => window.url().startsWith('file:'))).toBe(true);
-  page = app.windows().find(window => window.url().startsWith('file:'));
-  await expect(page.getByTitle('Open', { exact: true })).toBeVisible({ timeout: 30_000 });
-  const pids = () => app.evaluate(() => process._getActiveHandles().filter(handle => handle.constructor.name === 'ChildProcess' && handle.spawnargs?.includes('serve')).map(handle => handle.pid));
+  ({ app, page } = await launchDesktopWorkspace(path.join(temp, 'Profile'), {
+    backendEnv: { PYTHONPATH: temp },
+    onLaunch(app) {
+      app.process().stdout?.on('data', data => logs.push(String(data)));
+      app.process().stderr?.on('data', data => logs.push(String(data)));
+    },
+  }));
+  const pids = () => backendPids(app);
   async function open(solution) {
     const started = performance.now();
-    await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, solution);
+    await selectSolutionFile(app, solution);
     await page.getByTitle('Open', { exact: true }).click();
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), { timeout: 70_000 }).toContain(solution);
     await expect(page.getByRole('heading', { name: /Starting backend|Opening solution/ })).toHaveCount(0);
     await expect(page.getByText('Customer', { exact: true }).first()).toBeVisible();
     metrics.push({ solution: path.basename(path.dirname(solution)), durationMs: Math.round(performance.now() - started) });
   }
-  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, slow);
+  await selectSolutionFile(app, slow);
   await page.getByTitle('Open', { exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Starting backend', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Starting backend|Opening solution/ })).toHaveCount(0);
   expect(await pids()).toEqual([]);
-  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, failing);
+  await selectSolutionFile(app, failing);
   await page.getByTitle('Open', { exact: true }).click();
   await expect.poll(() => logs.join('').includes('module=nonexistent_backend_for_test.')).toBe(true);
   await expect(page.getByRole('heading', { name: /Starting backend|Opening solution/ })).toHaveCount(0);
@@ -105,7 +90,7 @@ try {
     return response.status;
   }, originalId);
   expect(stale).toBe(409);
-  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, broken);
+  await selectSolutionFile(app, broken);
   await page.getByTitle('Open', { exact: true }).click();
   await expect(page.getByRole('heading', { name: /Starting backend|Opening solution/ })).toHaveCount(0);
   await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toContain(second);

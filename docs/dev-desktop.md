@@ -185,6 +185,12 @@ Local DMGs are not GPG-verified workflow distributions. Verify local bundle
 integrity with `codesign --verify --deep --strict /path/to/datam8.app`. Follow the
 [installation guide](desktop-installation.md) if Gatekeeper requires approval.
 
+## Desktop metadata lifecycle
+
+Use the [desktop metadata suite](desktop-metadata-tests.md) to exercise the editor
+and pinned backend with a deterministic Sales solution. It records persistence
+and performance results for the covered lifecycle operations.
+
 ## Native packaging and CI
 
 The runtime build installs dependencies into clean `site-packages`, without

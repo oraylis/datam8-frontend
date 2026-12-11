@@ -2,6 +2,7 @@ import type { BaseEntity, BaseEntityContent, FolderEntity, ModelEntity } from ".
 import {
   folderPathFromRelPath,
   locatorToClientString,
+  modelKeyFromLocator,
 } from "../model/locator-utils";
 import type { Solution } from "./solution-types";
 import { apiBase } from "../../config";
@@ -44,13 +45,6 @@ declare global {
         onTitleChanged?: (callback: (title: string) => void) => () => void;
       };
       solution?: {
-        requestFunctionApi?: (payload: {
-          path: string;
-          workspaceId?: string | null;
-          method?: "GET" | "POST";
-          body?: unknown;
-          legacySource?: { relPath: string; source: string; content: string; entityName?: string; solutionPath?: string };
-        }) => Promise<unknown>;
         pickOpenPath?: () => Promise<string | null>;
         pickSavePath?: () => Promise<string | null>;
         pickDirectory?: () => Promise<string | null>;
@@ -62,13 +56,11 @@ declare global {
         onStartupChanged?: (callback: (starting: boolean) => void) => () => void;
         forceReload?: () => Promise<void>;
         onReload?: (callback: (force: boolean) => void) => () => void;
-        createNew?: (payload: { saveDir: string; solutionName: string; basePath?: string; modelPath?: string }) => Promise<{ solutionPath?: string; payload?: unknown } | null>;
+        onOpenSettings?: (callback: () => void) => () => void;
+        createNew?: (payload: { saveDir: string; solutionName: string; settings?: Record<string, unknown> }) => Promise<{ solutionPath?: string; payload?: unknown } | null>;
         migrateV1ToV2?: (payload: { sourceSolutionPath: string; targetDir: string }) => Promise<{ solutionPath?: string; payload?: unknown } | null>;
         importPlugins?: (payload: { solutionPath: string; artifactPaths: string[] }) => Promise<{ imported?: number; plugins?: unknown } | null>;
         readFunctionSource?: (payload: { relPath: string; source: string; entityName?: string; solutionPath?: string }) => Promise<{ content?: string } | null>;
-        saveFunctionSource?: (payload: { relPath: string; source: string; content: string; entityName?: string; solutionPath?: string; createOnly?: boolean }) => Promise<{ path?: string } | null>;
-        renameFunctionSource?: (payload: { relPath: string; fromSource: string; toSource: string; entityName?: string; solutionPath?: string }) => Promise<{ skipped?: boolean; fromPath?: string; toPath?: string } | null>;
-        deleteFunctionSource?: (payload: { relPath: string; source: string; entityName?: string; solutionPath?: string }) => Promise<{ path?: string } | null>;
         renameFolder?: (payload: { fromFolderPath: string; toFolderPath: string; solutionPath?: string }) => Promise<{ fromPath?: string; toPath?: string } | null>;
         generate?: (payload: { solutionPath: string; target: string; logLevel?: string; cleanOutput?: boolean }) => Promise<{ success?: boolean; message?: string; messages?: string[]; target?: string } | null>;
         onOpenPath?: (callback: (path: string) => void) => () => void;
@@ -90,24 +82,22 @@ declare global {
 
 function normalizeModelEntity(entry: any, modelPath: string): ModelEntity {
   const locatorObj = entry?.locator;
-  const locatorFolders = Array.isArray(locatorObj?.folders) ? locatorObj.folders : [];
-  const locatorEntityName = typeof locatorObj?.entityName === "string" ? locatorObj.entityName : "";
+  const backendLocator = locatorToClientString({ locator: locatorObj });
   const relPath =
+    (backendLocator.startsWith("/modelEntities/") ? modelKeyFromLocator(backendLocator) : "") ||
     entry?.relPath ||
     entry?.rel_path ||
     entry?.path ||
-    deriveRelPathFromSourceFile(entry, modelPath, "") ||
-    normalizeSegments([modelPath, ...locatorFolders, `${locatorEntityName}.json`]).join("/");
+    deriveRelPathFromSourceFile(entry, modelPath, "") || "";
   const content = (entry?.entity ?? entry?.content ?? {}) as Record<string, unknown>;
   const locator = locatorToClientString({
-    locator: locatorObj,
+    locator: backendLocator.startsWith("/modelEntities/") ? backendLocator : undefined,
     relPath,
     modelPath,
   });
   const name =
     (typeof content?.name === "string" && content.name.trim()) ||
     entry.name ||
-    locatorEntityName ||
     (relPath ? relPath.split(/[\\/]/).pop()?.replace(/\.json$/i, "") || "" : "");
   return {
     locator,
@@ -137,16 +127,19 @@ function normalizeFolderEntity(entry: any, modelPath: string): FolderEntity {
   const locatorObj = entry?.locator;
   const locatorFolders = Array.isArray(locatorObj?.folders) ? locatorObj.folders : [];
   const locatorEntityName = typeof locatorObj?.entityName === "string" ? locatorObj.entityName : "";
-  const fullFolderPath = normalizeSegments([...locatorFolders, locatorEntityName]).join("/");
+  const backendLocator = locatorToClientString({ locator: locatorObj });
+  const fullFolderPath = backendLocator.startsWith("/folders/")
+    ? backendLocator.slice("/folders/".length)
+    : normalizeSegments([...locatorFolders, locatorEntityName]).join("/");
   const relPath =
+    (fullFolderPath ? `Model/${fullFolderPath}/.properties.json` : "") ||
     entry?.relPath ||
     entry?.rel_path ||
     entry?.path ||
-    deriveRelPathFromSourceFile(entry, modelPath, "") ||
-    normalizeSegments([modelPath, fullFolderPath, ".properties.json"]).join("/");
+    deriveRelPathFromSourceFile(entry, modelPath, "") || "";
   const rawFolderPath =
-    (entry.folderPath || "").split(/[\\/]/).join("/").replace(/^\/+|\/+$/g, "") ||
     fullFolderPath ||
+    (entry.folderPath || "").split(/[\\/]/).join("/").replace(/^\/+|\/+$/g, "") ||
     folderPathFromRelPath(relPath, modelPath);
   const rawLocator = locatorToClientString({
     locator: locatorObj,
@@ -186,17 +179,13 @@ function deriveRelPathFromSourceFile(entry: any, modelPath: string, basePath: st
   const sourceFile = `${entry?.source_file || entry?.sourceFile || ""}`.trim();
   if (!sourceFile) return null;
   const normalized = sourceFile.replace(/\\/g, "/");
-  const modelMarker = `/${(modelPath || "Model").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")}/`;
-  const baseMarker = `/${(basePath || "Base").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")}/`;
-  const modelIdx = normalized.toLowerCase().indexOf(modelMarker.toLowerCase());
-  if (modelIdx >= 0) {
-    return normalized.slice(modelIdx + 1);
-  }
-  const baseIdx = normalized.toLowerCase().indexOf(baseMarker.toLowerCase());
-  if (baseIdx >= 0) {
-    return normalized.slice(baseIdx + 1);
-  }
-  return null;
+  const root = (basePath || modelPath || "Model").replace(/\\/g, "/").replace(/^\.\/|\/+$/g, "");
+  // For a custom path, keep the full file location so Base writes can target
+  // the collection selected by the user.
+  if (!root || root.includes("/") || root === "..") return normalized;
+  const marker = `/${root}/`;
+  const index = normalized.toLowerCase().lastIndexOf(marker.toLowerCase());
+  return index < 0 ? normalized : normalized.slice(index + 1);
 }
 
 function baseArrayKeyByEntityType(entityTypeRaw: unknown): string {
@@ -257,16 +246,27 @@ function normalizePayload(payload: any): LoadedSolution {
     payload?.solution?.folder_entities ??
     [];
 
+  const emptyCollections = payload?.emptyBaseCollections ?? payload?.empty_base_collections ?? [];
   const usesWrapperFormat = (baseSource || []).some(
     (entry: any) => !!entry && typeof entry === "object" && ("source_file" in entry || "sourceFile" in entry) && ("entity" in entry),
-  );
+  ) || (Array.isArray(emptyCollections) && emptyCollections.length > 0);
 
   const groupedBaseByRelPath = new Map<string, BaseEntityContent & { type?: string }>();
   if (usesWrapperFormat) {
+    for (const collection of emptyCollections) {
+      const entityType = `${collection?.entityType ?? collection?.entity_type ?? ""}`;
+      const relPath = deriveRelPathFromSourceFile(collection, modelPath, basePath) || "";
+      if (!entityType || !relPath) continue;
+      const key = baseArrayKeyByEntityType(entityType);
+      groupedBaseByRelPath.set(relPath, {
+        type: entityType,
+        [key]: [],
+      } as BaseEntityContent & { type?: string });
+    }
     for (const entry of baseSource || []) {
       const relPath = deriveRelPathFromSourceFile(entry, modelPath, basePath) || entry?.relPath || entry?.path || "";
       if (!relPath) continue;
-      const locatorType = entry?.locator?.entityType;
+      const locatorType = locatorToClientString({ locator: entry?.locator }).split("/")[1];
       const key = baseArrayKeyByEntityType(locatorType);
       const existing = groupedBaseByRelPath.get(relPath) || { type: `${locatorType || ""}` };
       const next = { ...existing } as Record<string, unknown>;
@@ -280,7 +280,7 @@ function normalizePayload(payload: any): LoadedSolution {
   const normalizedBaseEntities: BaseEntity[] =
     usesWrapperFormat && groupedBaseByRelPath.size > 0
       ? Array.from(groupedBaseByRelPath.entries()).map(([relPath, content]) =>
-          normalizeBaseEntity({ relPath, content }, modelPath, basePath),
+          normalizeBaseEntity({ relPath, content, locator: `/${content.type || ""}` }, modelPath, basePath),
         )
       : (baseSource || []).map((entry: any) => normalizeBaseEntity(entry, modelPath, basePath));
 

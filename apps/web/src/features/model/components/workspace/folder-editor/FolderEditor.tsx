@@ -7,6 +7,8 @@ import type { FolderEntity, PropertyOption } from "../../../model-types";
 import { mergeInheritedProps } from "../../../model-utils";
 import { deepEqual } from "../../../../../shared/utils/deepEqual";
 import { flushAutosave, resolveQueuedPersistAfterSave } from "../hooks/autosaveScheduling";
+import { useErrorSurface } from "../../../../../shared/ui/ErrorSurface";
+import { compactErrorMessage } from "../../../../../shared/api/errorMessage";
 
 type FolderEditorProps = {
   selectedFolderPath: string;
@@ -49,6 +51,7 @@ export function FolderEditor({
   onDirtyChange,
   onSaveNotification,
 }: FolderEditorProps) {
+  const { showError, clearError } = useErrorSurface();
   const [mode, setMode] = useState<"ui" | "json">("ui");
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -210,6 +213,7 @@ export function FolderEditor({
 
       baselineRef.current = content;
       dirtyRef.current = false;
+      clearError("autosave:folder");
       persistQueuedRef.current = false;
       setJsonText(JSON.stringify(content, null, 2));
       onDirtyChange?.(selectedFolderPath, false);
@@ -220,13 +224,15 @@ export function FolderEditor({
       return true;
     } catch (err) {
       console.error("[DataM8] Folder save failed:", err);
+      const message = compactErrorMessage(err instanceof Error ? err.message : err, "Save failed.");
       setSaveStatus("error");
-      setSaveError((err as Error).message || "Save failed.");
+      setSaveError(message);
+      showError("autosave:folder", { title: "Folder save failed", description: message });
+      dirtyRef.current = true;
       onDirtyChange?.(selectedFolderPath, true);
-      onSaveNotification?.("failed");
       return false;
     }
-  }, [buildUiContent, jsonText, mode, name, onDirtyChange, onSave, onSaveNotification, selectedFolderPath, targetRelPath]);
+  }, [buildUiContent, clearError, jsonText, mode, name, onDirtyChange, onSave, onSaveNotification, selectedFolderPath, showError, targetRelPath]);
 
   useEffect(() => {
     const fallbackName = selectedFolderPath.split("/").filter(Boolean).pop() || "";
@@ -253,6 +259,7 @@ export function FolderEditor({
     setProperties(nextProperties);
     setSaveStatus("idle");
     setSaveError(null);
+    clearError("autosave:folder");
 
     const initialFolder: any = {
       ...(typeof currentMeta?.id === "number" ? { id: currentMeta.id } : {}),
@@ -280,7 +287,7 @@ export function FolderEditor({
     pendingPersistRevisionRef.current = 0;
     changeRevisionRef.current = 0;
     setChangeRevision(0);
-  }, [currentMeta, onDirtyChange, selectedFolderPath]);
+  }, [clearError, currentMeta, onDirtyChange, selectedFolderPath]);
 
   useEffect(() => {
     if (dataProduct && dataModule) {
@@ -312,10 +319,11 @@ export function FolderEditor({
       pendingPersistRevisionRef.current = 0;
       setSaveStatus("idle");
       setSaveError(null);
+      clearError("autosave:folder");
       return;
     }
     bumpChangeRevision();
-  }, [buildUiContent, bumpChangeRevision, jsonText, mode]);
+  }, [buildUiContent, bumpChangeRevision, clearError, jsonText, mode]);
 
   const persistNow = useCallback(
     async (reason: "text-blur" | "dropdown-change" | "tab-switch" | "add-item" | "delete-item"): Promise<boolean> => {
@@ -376,8 +384,11 @@ export function FolderEditor({
       pendingPersistReasonRef.current = reason;
       pendingPersistRevisionRef.current = changeRevisionRef.current;
       setPersistRequestTick((value) => value + 1);
+      // Folder properties are edited in the header, outside the body blur handler.
+      // Flush after React commits the new state so the save sees the updated values.
+      requestAnimationFrame(() => { void saveNow(); });
     },
-    [],
+    [saveNow],
   );
 
   useEffect(() => {

@@ -17,8 +17,8 @@ function createMockSolutionPayload() {
         relPath: "Base/DataTypes.json",
         content: {
           dataTypes: [
-            { name: "string", displayName: "string" },
-            { name: "int", displayName: "int" },
+            { name: "string", displayName: "string", targets: { none: "string" } },
+            { name: "int", displayName: "int", targets: { none: "int" } },
           ],
         },
       },
@@ -73,6 +73,8 @@ async function mockApi(page: import("@playwright/test").Page, options?: { failMo
   const longError = "Backend validation failed: ".concat("x".repeat(240));
   const modelSaveBodies: JsonRecord[] = [];
   const modelMoveBodies: JsonRecord[] = [];
+  const modelSaveRequests: string[] = [];
+  const baseDeleteRequests: Array<{ url: string; method: string }> = [];
 
   await page.route("**/config", async (route) => {
     await route.fulfill({ json: { mode: "server" } });
@@ -101,11 +103,17 @@ async function mockApi(page: import("@playwright/test").Page, options?: { failMo
     await route.fulfill({ json: {} });
   });
   await page.route("**/model/save", async (route) => {
+    modelSaveRequests.push(route.request().method());
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
 
   await page.route("**/entities/**", async (route) => {
     const method = route.request().method();
+    if (method === "DELETE") {
+      baseDeleteRequests.push({ url: route.request().url(), method });
+      await route.fulfill({ status: 200, json: { item: { ok: true } } });
+      return;
+    }
     if (method !== "PATCH" && method !== "PUT") {
       await route.fulfill({ status: 405, json: { error: "method not allowed" } });
       return;
@@ -117,7 +125,7 @@ async function mockApi(page: import("@playwright/test").Page, options?: { failMo
       _method: method,
     });
     if (failModelSave) {
-      await route.fulfill({ status: 500, body: longError, contentType: "text/plain" });
+      await route.fulfill({ status: 500, json: { detail: longError } });
       return;
     }
     await route.fulfill({ status: 200, json: { item: { ok: true } } });
@@ -138,7 +146,7 @@ async function mockApi(page: import("@playwright/test").Page, options?: { failMo
     await route.fulfill({ status: 200, json: { item: {} } });
   });
 
-  return { modelSaveBodies, modelMoveBodies };
+  return { modelSaveBodies, modelMoveBodies, modelSaveRequests, baseDeleteRequests };
 }
 
 async function loadSolutionFromDialog(page: import("@playwright/test").Page) {
@@ -157,7 +165,7 @@ async function clickBaseItem(page: import("@playwright/test").Page, name: string
     .click();
 }
 
-test("shows transient save-failed pill without inline retry alert", async ({ page }) => {
+test("shows the concrete save failure in the autosave ErrorSurface", async ({ page }) => {
   await mockApi(page, { failModelSave: true });
   await loadSolutionFromDialog(page);
 
@@ -168,17 +176,14 @@ test("shows transient save-failed pill without inline retry alert", async ({ pag
   await displayNameInput.fill("Customer v2");
   await displayNameInput.press("Tab");
 
-  const saveFailedPill = page.locator(".sidebar__save-pill").filter({ hasText: "Save failed" });
-  const saveFailedSurfaces = page.locator(".error-surface").filter({ hasText: "Save failed" });
-  await expect(saveFailedPill).toBeVisible();
-  await expect(saveFailedSurfaces).toHaveCount(0);
-
-  await page.waitForTimeout(2500);
-  await expect(saveFailedPill).toHaveCount(0);
+  const errorSurface = page.locator(".error-surface");
+  await expect(errorSurface).toBeVisible();
+  await expect(errorSurface).toContainText("Backend validation failed");
+  await expect(page.locator(".sidebar__save-pill").filter({ hasText: "Save failed" })).toHaveCount(0);
 });
 
-test("deleting a base item updates the list without error/info surfaces", async ({ page }) => {
-  await mockApi(page);
+test("deleting a base item persists successfully and clears its dirty status", async ({ page }) => {
+  const api = await mockApi(page);
   await loadSolutionFromDialog(page);
 
   await page.getByRole("tab", { name: "Base" }).click();
@@ -194,6 +199,12 @@ test("deleting a base item updates the list without error/info surfaces", async 
 
   await expect(page.getByRole("table", { name: "Base items" }).getByRole("button").filter({ hasText: /^string\b/i })).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Base items" }).getByRole("button").filter({ hasText: /^int\b/i })).toBeVisible();
+  await expect.poll(() => api.baseDeleteRequests.length, { timeout: 10_000 }).toBe(1);
+  expect(api.baseDeleteRequests[0]).toMatchObject({ method: "DELETE" });
+  expect(api.baseDeleteRequests[0].url).toMatch(/\/entities\/dataTypes\/string$/i);
+  await expect.poll(() => api.modelSaveRequests.length, { timeout: 10_000 }).toBe(1);
+  const dataTypesTab = page.locator('.worktabs .worktab[title="Base/DataTypes.json"]');
+  await expect(dataTypesTab.locator(".worktab__dot")).toHaveCount(0);
   await expect(page.locator(".info-surface")).toHaveCount(0);
   await expect(page.locator(".error-surface")).toHaveCount(0);
 });

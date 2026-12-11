@@ -17,9 +17,18 @@ function foldersFromUnknown(value: unknown): string[] {
   return normalizeSegments(value.map((v) => `${v ?? ""}`));
 }
 
-function modelRootFromRelPath(relPath: string, fallback: string): string {
-  const first = normalizeSegments(normalizePath(relPath).split("/"))[0];
-  return first || fallback;
+// Model/ is a UI key for tabs and drafts. The backend locator identifies the
+// entity regardless of the configured directory or drive.
+export function modelKeyFromLocator(locator: string): string {
+  const relative = normalizePath(locator).replace(/^\/+/, "").replace(/^modelEntities\//, "");
+  return `Model/${relative}.json`;
+}
+
+export function modelFolderPath(entity: { locator?: string; relPath: string }): string {
+  const locator = entity.locator?.replace(/^\/+/, "");
+  return locator?.startsWith("modelEntities/")
+    ? locator.split("/").slice(1, -1).join("/")
+    : modelFolderPathFromRelPath(entity.relPath);
 }
 
 export function modelLocatorFromRelPath(relPath: string): string {
@@ -47,8 +56,7 @@ export function folderLocatorFromFolderPath(folderPath: string): string {
 
 export function modelFolderLocatorFromFolderPath(folderPath: string): string {
   const norm = normalizePath(folderPath)
-    .replace(/^\/+|\/+$/g, "")
-    .replace(/^Model\//i, "");
+    .replace(/^\/+|\/+$/g, "");
   return norm ? `/modelEntities/${norm}/` : "/modelEntities";
 }
 
@@ -63,8 +71,8 @@ export function rebaseModelRelPath(relPath: string, fromFolderPath: string, toFo
   if (parts.length < 2) return relPath;
 
   const currentFolderPath = parts.slice(1, -1).join("/");
-  const from = normalizePath(fromFolderPath).replace(/^\/+|\/+$/g, "").replace(/^Model\//i, "");
-  const to = normalizePath(toFolderPath).replace(/^\/+|\/+$/g, "").replace(/^Model\//i, "");
+  const from = normalizePath(fromFolderPath).replace(/^\/+|\/+$/g, "");
+  const to = normalizePath(toFolderPath).replace(/^\/+|\/+$/g, "");
   if (!(currentFolderPath === from || currentFolderPath.startsWith(`${from}/`))) return relPath;
 
   const suffix = currentFolderPath === from ? "" : currentFolderPath.slice(from.length + 1);
@@ -96,7 +104,7 @@ export function locatorToClientString(params: {
   const { locator, relPath = "", folderPath = "", modelPath = "Model" } = params;
 
   if (typeof locator === "string" && locator.trim()) {
-    return normalizePath(locator.trim());
+    return `/${normalizePath(locator.trim()).replace(/^\/+/, "")}`;
   }
 
   if (locator && typeof locator === "object") {

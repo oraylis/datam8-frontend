@@ -363,8 +363,14 @@ export function CreateModelEntityWizard({
   const prevStep = () => setStep((s) => Math.max(s - 1, 1));
 
   // Clear duplicate error when fields change
+  const previousDuplicateFields = useRef({ name: watchedName, folderPath: watchedFolderPath });
   useEffect(() => {
-    if (errors.name?.type === "validate") {
+    const fieldsChanged =
+      previousDuplicateFields.current.name !== watchedName ||
+      previousDuplicateFields.current.folderPath !== watchedFolderPath;
+    previousDuplicateFields.current = { name: watchedName, folderPath: watchedFolderPath };
+
+    if (fieldsChanged && errors.name?.type === "validate") {
       clearErrors("name");
     }
   }, [watchedFolderPath, watchedName, clearErrors, errors.name]);

@@ -8,7 +8,7 @@ describe("baseSaveEffects", () => {
     const next = { zones: [{ name: "Zone A", localFolderName: "ZoneX" }] };
 
     expect(collectZoneFolderRenames(prev, next)).toEqual([
-      { fromFolder: "Model/ZoneA", toFolder: "Model/ZoneX" },
+      { fromFolder: "ZoneA", toFolder: "ZoneX" },
     ]);
   });
 
@@ -23,7 +23,7 @@ describe("baseSaveEffects", () => {
       zones: [{ name: "Zone A", localFolderName: "ZoneAX" }],
     };
 
-    expect(collectZoneFolderDeletes(prev, next)).toEqual(["Model/ZoneB"]);
+    expect(collectZoneFolderDeletes(prev, next)).toEqual(["ZoneB"]);
   });
 
   it("does not detect zone rename when previous entry had no real folder content", () => {
@@ -67,10 +67,10 @@ describe("baseSaveEffects", () => {
     ];
 
     expect(collectDataProductFolderRenames({ prevContent: prev, nextContent: next, modelEntities })).toEqual([
-      { fromFolder: "Model/ZoneA/ProductA", toFolder: "Model/ZoneA/ProductX" },
-      { fromFolder: "Model/ZoneB/ProductA", toFolder: "Model/ZoneB/ProductX" },
-      { fromFolder: "Model/ZoneA/ProductX/ModuleA", toFolder: "Model/ZoneA/ProductX/ModuleX" },
-      { fromFolder: "Model/ZoneB/ProductX/ModuleA", toFolder: "Model/ZoneB/ProductX/ModuleX" },
+      { fromFolder: "ZoneA/ProductA", toFolder: "ZoneA/ProductX" },
+      { fromFolder: "ZoneB/ProductA", toFolder: "ZoneB/ProductX" },
+      { fromFolder: "ZoneA/ProductX/ModuleA", toFolder: "ZoneA/ProductX/ModuleX" },
+      { fromFolder: "ZoneB/ProductX/ModuleA", toFolder: "ZoneB/ProductX/ModuleX" },
     ]);
   });
 });

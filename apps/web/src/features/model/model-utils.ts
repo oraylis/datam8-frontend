@@ -1,3 +1,4 @@
+import { modelFolderPath } from "./locator-utils";
 import type { PropertyAssignment } from "@datam8/types";
 import { FolderEntity, ModelEntity, TreeNode } from "./model-types";
 
@@ -231,7 +232,7 @@ export function buildTree(
 
   const modelFolderPaths = new Set<string>();
   entities.forEach((ent) => {
-    const path = normalizePath(ent.relPath.split("/").slice(1, -1).join("/"));
+    const path = normalizePath(modelFolderPath(ent));
     if (path) modelFolderPaths.add(path);
   });
   const placeholderRoots = new Set(
@@ -287,8 +288,7 @@ export function buildTree(
   };
 
   entities.forEach((ent) => {
-    const parts = ent.relPath.split("/").slice(1);
-    const folders = parts.slice(0, -1);
+    const folders = modelFolderPath(ent).split("/").filter(Boolean);
     addFolderPath(folders);
     let currentList = root;
     let builtPath: string[] = [];

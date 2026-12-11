@@ -325,7 +325,8 @@ test("stores connector binding in DataSourceType.connectionProperties (Variant A
   await expect(page.getByText("SQL Server").first()).toBeVisible();
 
   await expect
-    .poll(() => entityWrites.find((entry) => /\/entities\/dataSourceTypes\/MyDbType$/i.test(entry.url)))
+    .poll(() => entityWrites.find((entry) =>
+      new URL(entry.url, "http://localhost").pathname.toLowerCase() === "/entities/datasourcetypes/mydbtype"))
     .toBeTruthy();
 });
 
@@ -440,7 +441,7 @@ test("typing connection values keeps secret availability stable without rechecki
   let releaseFirstWrite!: () => void;
   const firstWriteWait = new Promise<void>((resolve) => { releaseFirstWrite = resolve; });
   const savedHosts: string[] = [];
-  await page.route("**/entities/dataSources/MyDb", async (route) => {
+  await page.route("**/entities/dataSources/MyDb**", async (route) => {
     savedHosts.push(route.request().postDataJSON().extendedProperties.host);
     if (savedHosts.length === 1) await firstWriteWait;
     await route.fulfill({ status: 200, json: { item: { ok: true } } });

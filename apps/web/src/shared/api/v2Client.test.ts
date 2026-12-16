@@ -1,5 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cloneEntity, createEntity, createModelEntityByRelPath, entityContentWithId, deleteEntity, moveEntities, moveSingleEntity, patchEntity, renameEntity } from "./v2Client";
+import { cloneEntity, createEntity, createModelEntityByRelPath, entityContentWithId, deleteEntity, moveEntities, moveSingleEntity, patchEntity, renameEntity, tryPatchModelBatch } from "./v2Client";
+
+describe("v2Client.tryPatchModelBatch", () => {
+  const items = [{ locator: "modelEntities/Stage/Customer", expectedId: 7, patch: { sources: [] } }];
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("only falls back on a plain FastAPI route miss", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ detail: "Not Found" }, { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(tryPatchModelBatch(items)).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [404, { code: "not_found", message: "Missing entity" }],
+    [409, { message: "Dirty workspace" }],
+    [500, { message: "Save failed" }],
+    [200, {}],
+  ] as const)("does not replay a failed or ambiguous response (%i)", async (status, body) => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(body, { status }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(tryPatchModelBatch(items)).rejects.toMatchObject({ status });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("does not retry after a network error", async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("disconnected"));
+    vi.stubGlobal("fetch", fetch);
+    await expect(tryPatchModelBatch(items)).rejects.toThrow("disconnected");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
 
 describe("v2Client.moveEntities", () => {
   const originalFetch = globalThis.fetch;

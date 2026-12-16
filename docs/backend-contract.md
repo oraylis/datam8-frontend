@@ -15,6 +15,10 @@ frontend checkout; matching version numbers alone do not establish compatibility
 - Browser loads the startup-bound workspace through `/solution/full`. The dialog
   path is retained for UI state but does not select another server workspace.
 - Editor updates use `/entities/*` and `/model/save`; Reload uses `/model/reload`.
+  Schema refresh applies multiple changed entities in one atomic
+  `/model/patch-batch` request. A rejected batch leaves the selection in preview.
+  Only a missing route on older backends falls back to individual saves and
+  per-entity retries. A single entity still uses the individual save path.
 - Model and folder writes use backend locators. Tabs and the folder tree use
   logical paths independently of the configured Model directory. New Base
   entries use the file location supplied for the selected collection.

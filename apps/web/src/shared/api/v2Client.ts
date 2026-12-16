@@ -74,6 +74,30 @@ export async function getEntities(locator = "/"): Promise<EntityResponseItem[]> 
   return Array.isArray(payload?.items) ? payload.items : [];
 }
 
+type ModelBatchPatch = {
+  locator: string;
+  expectedId?: number;
+  patch: Pick<ModelEntityContent, "attributes" | "description" | "properties" | "sources">;
+};
+
+/** False only when an older FastAPI server has no batch route. Never replay a
+ * failed or ambiguous transaction as a sequence of individual writes. */
+export async function tryPatchModelBatch(items: ModelBatchPatch[]): Promise<boolean> {
+  const response = await fetch(`${apiBase}/model/patch-batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+  if (response.status === 204) return true;
+  const payload = await response.json().catch(() => null);
+  if (response.status === 404 && isJsonRecord(payload) &&
+      Object.keys(payload).length === 1 && payload.detail === "Not Found") return false;
+  const message = response.ok
+    ? "Unexpected batch save response. Reload the solution to verify the changes."
+    : readBackendErrorMessage(payload, friendlyHttpError(response.status));
+  throw new BackendApiError(message, response.status);
+}
+
 export async function patchEntity(
   locator: string,
   patch: JsonRecord,

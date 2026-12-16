@@ -544,6 +544,99 @@ test("schema review lists only entities with generator changes and starts collap
     .toHaveAttribute("aria-expanded", "false");
 });
 
+test("schema refresh sends one guarded batch; a conflict leaves review intact for retry", async ({ page }) => {
+  const payload = createMockSolutionPayload();
+  const customer = payload.modelEntities[0];
+  payload.modelEntities.push({
+    ...customer, name: "Product", locator: "/modelEntities/Stage/Product", relPath: "Model/Stage/Product.json",
+    content: { ...customer.content, id: 1002, name: "Product" },
+  });
+  await mockApi(page, payload);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/model/save" || path.startsWith("/entities/") || path === "/model/patch-batch") writes.push(path);
+  });
+  const requests: unknown[] = [];
+  await page.route("**/model/patch-batch", async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await route.fulfill({ status: 409, json: { code: "conflict", message: "Files changed on disk" } });
+    } else {
+      await route.fulfill({ status: 204 });
+    }
+  });
+  await loadSolutionFromDialog(page);
+  await page.getByRole("button", { name: "Refresh data sources" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Scan selected sources" }).click();
+  const apply = dialog.getByRole("button", { name: "Apply all changes" });
+  await apply.click();
+  await expect(dialog.getByText("Files changed on disk")).toBeVisible();
+  await expect(dialog.getByTestId("schema-review-entity")).toHaveCount(2);
+  expect(writes).toEqual(["/model/patch-batch"]);
+  await apply.click();
+  await expect(dialog.getByText(/Updated 2 entities/)).toBeVisible();
+  expect(writes).toEqual(["/model/patch-batch", "/model/patch-batch"]);
+  expect(requests[0]).toEqual(requests[1]);
+  const patch = { attributes: [], properties: [], sources: [expect.objectContaining({ sourceLocation: "dbo.Customer_v2" })] };
+  expect(requests[1]).toEqual({ items: expect.arrayContaining([
+    { locator: "modelEntities/010-Stage/Sales/Orders/Customer", expectedId: 1001, patch },
+    { locator: "modelEntities/Stage/Product", expectedId: 1002, patch },
+  ]) });
+});
+
+test("source-only batch falls back on older backends without dropping successful rows", async ({ page }) => {
+  await mockApi(page, createSchemaReviewPayload());
+  let batchCount = 0;
+  let patches = 0;
+  let saves = 0;
+  await page.route("**/model/patch-batch", async (route) => {
+    batchCount++;
+    const { items } = route.request().postDataJSON();
+    expect(items).toHaveLength(3);
+    for (const item of items) expect(Object.keys(item.patch)).toEqual(["sources"]);
+    await route.fulfill({ status: 404, json: { detail: "Not Found" } });
+  });
+  await page.route("**/entities/**", async (route) => {
+    patches++;
+    if (patches === 1) await route.fulfill({ status: 409, json: { message: "Conflict" } });
+    else await route.fulfill({ json: { item: {} } });
+  });
+  await page.route("**/model/save", async (route) => {
+    saves++;
+    await route.fulfill({ status: 204 });
+  });
+  await loadSolutionFromDialog(page);
+  await page.getByRole("button", { name: "Refresh data sources" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Refresh mode" }).click();
+  await page.getByRole("option", { name: "Source-only refresh" }).click();
+  await dialog.getByRole("button", { name: "Scan selected sources" }).click();
+  await dialog.getByRole("button", { name: /Apply selection/ }).click();
+  await expect(dialog.getByText(/Updated 2 entities.*1 entities failed/)).toBeVisible();
+  expect([batchCount, patches, saves]).toEqual([1, 3, 2]);
+  await dialog.getByRole("button", { name: "Retry failed" }).click();
+  await expect(dialog.getByText(/Updated 1 entities/)).toBeVisible();
+  expect([batchCount, patches, saves]).toEqual([1, 4, 3]);
+});
+
+test("schema refresh does not apply metadata from a replacement entity", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/sources/compare**", async (route) => {
+    await route.fulfill({ json: {
+      has_changes: true,
+      wrapper: { entity: { id: 9999, attributes: [], sources: [] } },
+    } });
+  });
+  await loadSolutionFromDialog(page);
+  await page.getByRole("button", { name: "Refresh data sources" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Scan selected sources" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Entity changed during scan");
+  await expect(dialog.getByRole("button", { name: "Apply all changes" })).toBeDisabled();
+});
+
 test("contract refresh selects one entity and applies sources only or complete", async ({ page }) => {
   const payload = createMockSolutionPayload();
   const entity = payload.modelEntities[0].content as any;

@@ -30,10 +30,10 @@ import { useSolution } from "../../../../solution/SolutionContext";
 import { useModelEditor } from "../../../ModelEditorContext";
 import { apiBase } from "../../../../../config";
 import { readBackendErrorMessage } from "../../../../../shared/api/errorMessage";
-import { patchEntity } from "../../../../../shared/api/v2Client";
+import { patchEntity, tryPatchModelBatch } from "../../../../../shared/api/v2Client";
+import type { ModelEntityContent } from "../../../model-types";
 import { modelLocatorFromRelPath } from "../../../locator-utils";
 import { ensureLoaded as ensureConnectorCatalogLoaded, useConnectorCatalog } from "../../../../../shared/connectors/connectorCatalog";
-import { ExternalModelSource } from "../../../generated-schema-types";
 import { ExternalSourceConfigurator } from "../../wizard/SourceRow";
 import {
   formatDeepDiffValue,
@@ -104,7 +104,8 @@ type ExternalSourceSchemaDiff = {
   dataSource: string;
   sourceAlias?: string;
   sourceLocation: string;
-  refreshedSources?: ExternalModelSource[];
+  reviewedId?: ModelEntityContent["id"];
+  refreshedSources?: ModelEntityContent["sources"];
   refreshedEntity?: any;
   changes: DeepDiffEntry[];
 };
@@ -149,7 +150,7 @@ export const RefreshSchemasDialog = ({
     modelTabs,
     modelEntities,
     setEntityDraft,
-    setTabDirty,
+    getEntityDraft,
   } = useModelEditor();
   const [step, setStep] = useState(STEPS.SELECT);
   const [refreshMode, setRefreshMode] = useState<RefreshMode>("complete");
@@ -208,6 +209,16 @@ export const RefreshSchemasDialog = ({
     },
     [requestedDataSourceName, requestedEntityRelPath, requestedScopeKind, requestedSourceIndex, requestedSourceLocation],
   );
+
+  const entitiesByPath = useMemo(() => {
+    const byPath = new Map<string, (typeof modelEntities)[number]>();
+    if (isOpen) {
+      for (const entity of modelEntities) {
+        if (!byPath.has(entity.relPath)) byPath.set(entity.relPath, entity);
+      }
+    }
+    return byPath;
+  }, [isOpen, modelEntities]);
 
   const configuredDataSources = useMemo(() => {
     const map = new Map<string, any>();
@@ -372,7 +383,7 @@ export const RefreshSchemasDialog = ({
       const failures: Record<string, ScanFailure> = {};
       await Promise.all(entitiesToScan.map(async (usage) => {
         try {
-          const current = modelEntities.find((entity) => entity.relPath === usage.entityRelPath);
+          const current = entitiesByPath.get(usage.entityRelPath);
           const locator = (current?.locator || modelLocatorFromRelPath(usage.entityRelPath)).replace(/^\/+/, "");
           const response = await fetch(
             `${apiBase}/sources/compare?locator=${encodeURIComponent(locator)}&mode=${refreshMode}`,
@@ -391,13 +402,15 @@ export const RefreshSchemasDialog = ({
             || (refreshMode === "complete" && !Array.isArray(refreshedEntity?.attributes))) {
             throw new Error("Refresh response did not contain a valid entity");
           }
-          const entity = modelEntities.find((item) => item.relPath === usage.entityRelPath);
-          if (!entity) throw new Error(`Entity not found: ${usage.entityRelPath}`);
+          if (!current) throw new Error(`Entity not found: ${usage.entityRelPath}`);
           if (typeof payload.has_changes !== "boolean") {
             throw new Error("Refresh response did not contain change status");
           }
           if (payload.has_changes) {
-            const changes = presentDeepDiff(payload.diff, entity.content, refreshedEntity);
+            if (refreshedEntity.id != null && refreshedEntity.id !== current.content.id) {
+              throw new Error("Entity changed during scan. Reload the solution and try again.");
+            }
+            const changes = presentDeepDiff(payload.diff, current.content, refreshedEntity);
             fetchedDiffs.push({
               entityRelPath: usage.entityRelPath,
               entityName: usage.entityName,
@@ -405,6 +418,7 @@ export const RefreshSchemasDialog = ({
               dataSource: usage.dataSource,
               sourceAlias: usage.sourceAlias,
               sourceLocation: usage.sourceLocation,
+              reviewedId: current.content.id,
               refreshedSources,
               refreshedEntity: refreshMode === "complete" ? refreshedEntity : undefined,
               changes,
@@ -495,16 +509,19 @@ export const RefreshSchemasDialog = ({
     setError(null);
     setAuthErrorHint(null);
     try {
-      const nextByEntity = new Map<string, any>();
+      const nextByEntity = new Map<string, ModelEntityContent>();
 
       for (const diff of diffs) {
         if (onlyRelPaths && !onlyRelPaths.has(diff.entityRelPath)) continue;
         const key = diffKey(diff.entityRelPath, diff.sourceIndex);
         if (!applyAll && !selectedDiffKeys.has(key)) continue;
 
-        const current = modelEntities.find((entity) => entity.relPath === diff.entityRelPath);
-        if (!current) continue;
-        const nextContent = nextByEntity.get(diff.entityRelPath) || structuredClone(current.content || {});
+        const current = entitiesByPath.get(diff.entityRelPath);
+        if (!current) throw new Error(`Entity not found: ${diff.entityRelPath}. Scan again before applying.`);
+        if (current.content.id !== diff.reviewedId) {
+          throw new Error(`Entity changed: ${diff.entityRelPath}. Scan again before applying.`);
+        }
+        const nextContent: ModelEntityContent = nextByEntity.get(diff.entityRelPath) || structuredClone(current.content || {});
         if (refreshMode === "sources-only" && diff.refreshedSources) {
           nextContent.sources = structuredClone(diff.refreshedSources);
           nextByEntity.set(diff.entityRelPath, nextContent);
@@ -527,30 +544,45 @@ export const RefreshSchemasDialog = ({
         return;
       }
 
-      const updatedEntities: Array<{ entityRelPath: string; content: any }> = [];
+      const changes = Array.from(nextByEntity, ([entityRelPath, content]) => ({
+        entityRelPath,
+        content,
+        locator: entitiesByPath.get(entityRelPath)?.locator || modelLocatorFromRelPath(entityRelPath),
+        draft: getEntityDraft(entityRelPath),
+      }));
+      const saved = new Map<string, ModelEntityContent>();
       const failures: Array<{ entityRelPath: string; message: string }> = [];
-      for (const [entityRelPath, content] of nextByEntity) {
+      const batched = changes.length > 1 && await tryPatchModelBatch(changes.map(({ locator, content }) => {
+        const { id, attributes, description, properties, sources } = content;
+        return {
+          locator: locator.replace(/^\/+/, ""),
+          expectedId: typeof id === "number" ? id : undefined,
+          patch: refreshMode === "sources-only" ? { sources } : { attributes, description, properties, sources },
+        };
+      }));
+
+      // Single updates and servers without the batch endpoint keep the original
+      // per-entity save and retry behavior. A rejected batch stays in preview.
+      for (const { entityRelPath, locator, content, draft } of changes) {
         try {
-          const current = modelEntities.find((entity) => entity.relPath === entityRelPath);
-          await patchEntity(current?.locator || modelLocatorFromRelPath(entityRelPath), content);
-          updatedEntities.push({ entityRelPath, content });
-          setEntityDraft(entityRelPath, null);
-          setTabDirty(entityRelPath, "entity", false);
+          if (!batched) await patchEntity(locator, content);
+          saved.set(entityRelPath, content);
+          // The selected tabs were clean before the request. Never mark them
+          // clean again or discard a newer draft after the save completes.
+          if (getEntityDraft(entityRelPath) === draft) setEntityDraft(entityRelPath, null);
         } catch (err) {
           failures.push({ entityRelPath, message: err instanceof Error ? err.message : "Save failed" });
         }
       }
 
-      if (updatedEntities.length) {
-        setModelEntities((prev) =>
-          prev.map((entity) => {
-            const updated = updatedEntities.find((entry) => entry.entityRelPath === entity.relPath);
-            return updated ? { ...entity, content: updated.content } : entity;
-          }),
-        );
+      if (saved.size) {
+        setModelEntities((prev) => prev.map((entity) => {
+          const content = saved.get(entity.relPath);
+          return content ? { ...entity, content } : entity;
+        }));
       }
 
-      setApplyResult({ updatedEntities, failures });
+      setApplyResult({ updatedCount: saved.size, failures });
       setStep(STEPS.RESULT);
     } catch (err: any) {
       console.error("[DataM8] Failed to apply schema changes:", err);
@@ -973,7 +1005,7 @@ export const RefreshSchemasDialog = ({
       </div>
       <h3 className="text-lg font-semibold">Update Complete</h3>
       <div className="text-center text-muted-foreground max-w-md">
-        Updated {applyResult?.updatedEntities?.length || 0} entities.
+        Updated {applyResult?.updatedCount || 0} entities.
         {applyResult?.failures?.length ? ` ${applyResult.failures.length} entities failed and can be retried.` : " Mappings have been synchronized with the external source."}
       </div>
     </div>
@@ -1095,7 +1127,7 @@ export const RefreshSchemasDialog = ({
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog open={isOpen} onOpenChange={isLoading && step !== STEPS.SELECT ? undefined : onClose}>
       <DialogContent className="refresh-schemas-dialog w-[calc(100vw-2rem)] min-w-0 max-h-[90vh] max-w-5xl overflow-hidden">
         <DialogHeader>
           <DialogTitle>
@@ -1129,7 +1161,7 @@ export const RefreshSchemasDialog = ({
           )}
           {step === STEPS.PREVIEW && (
             <>
-              <Button variant="outline" onClick={() => setStep(STEPS.SELECT)}>Back</Button>
+              <Button variant="outline" disabled={isLoading} onClick={() => setStep(STEPS.SELECT)}>Back</Button>
               <Button variant="secondary" onClick={() => void handleApply(true)} disabled={isLoading || selectionStats.total === 0}>
                 Apply all changes
               </Button>
@@ -1153,7 +1185,7 @@ export const RefreshSchemasDialog = ({
                   Retry failed
                 </Button>
               ) : null}
-              <Button onClick={onClose}>Close</Button>
+              <Button disabled={isLoading} onClick={onClose}>Close</Button>
             </>
           )}
         </DialogFooter>

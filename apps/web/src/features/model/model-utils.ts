@@ -227,93 +227,80 @@ export function buildTree(
 ): TreeNode[] {
   const root: TreeNode[] = [];
   const normalizePath = (value: string) => normalizeFolderPath(value).split("/").filter(Boolean).join("/");
-  const isSameOrChild = (candidate: string, rootPath: string) =>
-    candidate === rootPath || candidate.startsWith(`${rootPath}/`);
+  const entityPaths = entities.map(modelFolderPath);
+  const roots = new Set<string>();
+  const ancestors = new Set<string>();
 
-  const modelFolderPaths = new Set<string>();
-  entities.forEach((ent) => {
-    const path = normalizePath(modelFolderPath(ent));
-    if (path) modelFolderPaths.add(path);
-  });
-  const placeholderRoots = new Set(
-    (placeholderFolders || [])
-      .map((value) => normalizePath(value))
-      .filter(Boolean),
-  );
-
-  const visibleFolderEntities = (folderEntities || []).filter((entry) => {
-    const folderPath = normalizePath(entry.folderPath || "");
-    if (!folderPath) return false;
-    for (const modelPath of modelFolderPaths) {
-      if (isSameOrChild(modelPath, folderPath) || isSameOrChild(folderPath, modelPath)) return true;
+  // Folder metadata is visible on either side of a model/placeholder path,
+  // but not for unrelated siblings. Index whole segments (Sales !== Sales2).
+  const addRoot = (value: string) => {
+    let path = normalizePath(value);
+    if (!path || roots.has(path)) return;
+    roots.add(path);
+    while (path && !ancestors.has(path)) {
+      ancestors.add(path);
+      path = path.substring(0, path.lastIndexOf("/"));
     }
-    for (const zoneRoot of placeholderRoots) {
-      if (isSameOrChild(folderPath, zoneRoot) || isSameOrChild(zoneRoot, folderPath)) return true;
+  };
+  entityPaths.forEach(addRoot);
+  placeholderFolders.forEach(addRoot);
+  const visibleFolderEntities = folderEntities.filter((entry) => {
+    let path = normalizePath(entry.folderPath || "");
+    if (ancestors.has(path)) return true;
+    while (path) {
+      if (roots.has(path)) return true;
+      path = path.substring(0, path.lastIndexOf("/"));
     }
     return false;
   });
-
   const folderMetaByPath = indexFolderEntities(visibleFolderEntities);
 
-  const ensureChild = (list: TreeNode[], label: string, pathParts: string[]): TreeNode => {
-    const pathKey = pathParts.join("/");
-    const fallbackLabel = pathParts[pathParts.length - 1] || label;
-    const meta = folderMetaByPath.get(pathKey);
-    const folderMeta = getFolderMeta(meta);
-    const metaNameRaw = typeof folderMeta?.name === "string" ? folderMeta.name.trim() : "";
-    const metaName = metaNameRaw || "";
-    const nextLabel = metaName || fallbackLabel || label;
-    let node = list.find((n) => n.path === pathKey);
-    if (!node) {
-      node = { label: nextLabel, children: [], type: "folder", path: pathKey };
-      list.push(node);
-    } else {
-      node.label = nextLabel;
+  // The previous sibling scan used the first matching node, including an
+  // entity with the same path as a later folder. Preserve that and sort order.
+  const indexes = new Map<TreeNode[], Map<string, TreeNode>>();
+  const indexFor = (siblings: TreeNode[]) => {
+    let index = indexes.get(siblings);
+    if (!index) {
+      index = new Map<string, TreeNode>();
+      indexes.set(siblings, index);
     }
-    if (!node.children) {
-      node.children = [];
-    }
-    return node;
+    return index;
   };
 
-  const addFolderPath = (pathParts: string[]) => {
-    let current = root;
-    const built: string[] = [];
-    pathParts.forEach((segment) => {
-      if (!segment) return;
-      built.push(segment);
-      const node = ensureChild(current, segment, built.slice());
-      current = node.children!;
-    });
+  const addFolderPath = (parts: string[]) => {
+    let siblings = root;
+    let path = "";
+    for (const segment of parts) {
+      path = path ? `${path}/${segment}` : segment;
+      const index = indexFor(siblings);
+      let node = index.get(path);
+      if (!node || node.type === "entity") {
+        const name = getFolderMeta(folderMetaByPath.get(path))?.name;
+        const label = (typeof name === "string" && name.trim()) || segment;
+        if (node) {
+          node.label = label;
+        } else {
+          node = { label, children: [], type: "folder", path };
+          siblings.push(node);
+          index.set(path, node);
+        }
+      }
+      siblings = node.children ??= [];
+    }
+    return siblings;
   };
 
-  entities.forEach((ent) => {
-    const folders = modelFolderPath(ent).split("/").filter(Boolean);
-    addFolderPath(folders);
-    let currentList = root;
-    let builtPath: string[] = [];
-    folders.forEach((segment) => {
-      builtPath.push(segment);
-      const node = ensureChild(currentList, segment, builtPath.slice());
-      currentList = node.children!;
-    });
-    currentList.push({
-      label: ent.name,
-      relPath: ent.relPath,
-      type: "entity",
-      path: [...folders, ent.name].join("/"),
-    });
+  entities.forEach((ent, i) => {
+    const folders = entityPaths[i].split("/").filter(Boolean);
+    const siblings = addFolderPath(folders);
+    const path = [...folders, ent.name].join("/");
+    const node: TreeNode = { label: ent.name, relPath: ent.relPath, type: "entity", path };
+    siblings.push(node);
+    const index = indexFor(siblings);
+    if (!index.has(path)) index.set(path, node);
   });
-
-  placeholderFolders.forEach((folderPath) => {
-    const parts = normalizeFolderPath(folderPath).split("/").filter(Boolean);
-    if (parts.length) addFolderPath(parts);
-  });
-
-  visibleFolderEntities.forEach((entry) => {
-    const parts = normalizeFolderPath(entry.folderPath).split("/").filter(Boolean);
-    if (parts.length) addFolderPath(parts);
-  });
+  placeholderFolders.forEach((path) => addFolderPath(normalizeFolderPath(path).split("/").filter(Boolean)));
+  visibleFolderEntities.forEach((entry) => addFolderPath(normalizeFolderPath(entry.folderPath).split("/").filter(Boolean)));
 
   const sortTree = (nodes: TreeNode[]): TreeNode[] =>
     nodes

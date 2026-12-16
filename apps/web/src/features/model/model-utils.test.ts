@@ -104,6 +104,37 @@ describe("model-utils folder tree and inheritance", () => {
     expect(findFolder(tree, "040-Consumer/Sales/Dim")).not.toBeNull();
   });
 
+  it("keeps ancestors and descendants of actual and placeholder paths, not siblings or partial segments", () => {
+    const entity: ModelEntity = {
+      locator: "/modelEntities/Stage/Sales/Fact",
+      name: "Fact", relPath: "Model/Stage/Sales/Fact.json", content: {},
+    };
+    const paths = ["Stage", "Stage/Sales/Empty", "Stage/Sales2", "stage/Sales", "Serve", "Serve/BI/Child", "Serve/Other"];
+    const metadata: FolderEntity[] = paths.map((folderPath) => ({
+      folderPath, name: folderPath, locator: `/folders/${folderPath}`,
+      relPath: `Model/${folderPath}/.properties.json`, content: {},
+    }));
+    const tree = buildTree([entity], metadata, ["Serve/BI"]);
+    expect(tree.map((node) => node.path)).toEqual(["Serve", "Stage"]);
+    expect(findFolder(tree, "Stage/Sales/Empty")).not.toBeNull();
+    expect(findFolder(tree, "Serve/BI/Child")).not.toBeNull();
+    expect(findFolder(tree, "Stage/Sales2")).toBeNull();
+    expect(findFolder(tree, "stage/Sales")).toBeNull();
+    expect(findFolder(tree, "Serve/Other")).toBeNull();
+    expect(buildTree([], metadata)).toEqual([]);
+  });
+
+  it("preserves first-match and insertion order when entities and folders share a path", () => {
+    const entities: ModelEntity[] = ["Sales", "Sales", "Sales/Fact"].map((path, i) => ({
+      name: path.split("/").pop()!, relPath: `Model/Stage/${i}.json`,
+      locator: `/modelEntities/Stage/${path}`, content: {},
+    }));
+    const siblings = buildTree(entities)[0].children!;
+    expect(siblings.map((node) => node.relPath)).toEqual(["Model/Stage/0.json", "Model/Stage/1.json"]);
+    expect(siblings[0].children?.map((node) => node.path)).toEqual(["Stage/Sales/Fact"]);
+    expect(siblings[1].children).toBeUndefined();
+  });
+
   it("resolves inherited properties and effective data product/module from folder chain", () => {
     const folderEntities: FolderEntity[] = [
       {

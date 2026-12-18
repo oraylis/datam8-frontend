@@ -40,6 +40,10 @@ export default defineConfig(({ mode }) => {
         "@datam8/types": resolve(__dirname, "../../packages/types/src"),
       },
     },
+    // Keep ELK's worker entry out of the main-thread dependency pre-bundle.
+    optimizeDeps: {
+      exclude: ["elkjs/lib/elk-worker.min.js"],
+    },
     server: {
       port: 4320,
       strictPort: true,

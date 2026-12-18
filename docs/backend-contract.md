@@ -15,6 +15,9 @@ frontend checkout; matching version numbers alone do not establish compatibility
 - Browser loads the startup-bound workspace through `/solution/full`. The dialog
   path is retained for UI state but does not select another server workspace.
 - Editor updates use `/entities/*` and `/model/save`; Reload uses `/model/reload`.
+- Model and folder writes use backend locators. Tabs and the folder tree use
+  logical paths independently of the configured Model directory. New Base
+  entries use the file location supplied for the selected collection.
 - Model and folder creation use backend-assigned IDs from the returned entities.
   Wizard imports create entities sequentially, then save once; internal sources
   refer to existing entities. See the
@@ -51,8 +54,8 @@ The canonical document includes a **historical endpoint parity surface**. Do not
 - New Project and migration controls are not guaranteed end-to-end flows against
   the pinned backend. Start the tutorial from a complete sample copy.
 - Uploading `.dm8s` alone does not supply its referenced Base, Model, Plugins or templates.
-- Function retrieval/update/move use the API; initial file creation/deletion need
-  the constrained Electron file bridge.
+- Function reads, creates, updates, moves and deletes use the API. See the
+  [autosave order for Function moves](autosave.md#persistence-model).
 - There is no separate solution-validation UI; Generate surfaces validation errors.
 
 ## Change policy

@@ -10,6 +10,7 @@ import {
 import { validateBaseContent } from "../lib/validation";
 import { deepEqual } from "../../../../../shared/utils/deepEqual";
 import { useErrorSurface } from "../../../../../shared/ui/ErrorSurface";
+import { compactErrorMessage } from "../../../../../shared/api/errorMessage";
 import { flushAutosave, resolveQueuedPersistAfterSave } from "./autosaveScheduling";
 
 const cloneDeep = <T,>(value: T): T => JSON.parse(JSON.stringify(value ?? null));
@@ -35,6 +36,15 @@ const firstNonEmpty = (...values: Array<unknown>) => {
     if (text) return text;
   }
   return "";
+};
+
+const baseValidationMessage = (validation: ReturnType<typeof validateBaseContent>) => {
+  const duplicateNameError = validation.errors.some((message) => /duplicate/i.test(message));
+  const missing = Object.entries(validation.missing).flatMap(([item, fields]) => {
+    const actualMissing = Array.from(fields).filter((field) => !(duplicateNameError && field === "name"));
+    return actualMissing.length ? [`${item}: missing ${actualMissing.join(", ")}`] : [];
+  });
+  return Array.from(new Set([...validation.errors, ...missing])).join("\n") || "Base validation failed.";
 };
 
 export type BaseEditorDraft = {
@@ -92,7 +102,7 @@ export const useBaseEditorState = ({
   setBaseEditorDraft,
   onSaveNotification,
 }: BaseStateParams) => {
-  const { showError } = useErrorSurface();
+  const { showError, clearError } = useErrorSurface();
   const propertyValuesEntry = useMemo(() => baseEntities.find((b) => isPropertyValuesBase(b)), [baseEntities]);
 
   const [selectedBaseItemState, setSelectedBaseItemState] = useState<string | null>(null);
@@ -158,7 +168,8 @@ export const useBaseEditorState = ({
     pendingPersistRevisionRef.current = 0;
     changeRevisionRef.current = 0;
     setChangeRevision(0);
-  }, [selectedBase?.relPath]);
+    clearError("autosave:base");
+  }, [clearError, selectedBase?.relPath]);
 
   const validateBaseDraft = useCallback((type: string, content: any) => validateBaseContent(type, content), []);
 
@@ -356,11 +367,13 @@ export const useBaseEditorState = ({
       pendingPersistRevisionRef.current = 0;
       setBaseSaveStatus("idle");
       setBaseSaveError(null);
+      clearError("autosave:base");
     }
   }, [
     baseDraft,
     baseJsonText,
     baseMode,
+    clearError,
     onDirtyBase,
     selectedBase,
   ]);
@@ -653,10 +666,12 @@ export const useBaseEditorState = ({
 
       const validation = validateBaseDraft(detected.type, content);
       if (validation.errors.length || Object.keys(validation.missing).length) {
+        const message = baseValidationMessage(validation);
         setBaseSaveStatus("error");
-        setBaseSaveError(validation.errors.join("\n") || "Base validation failed.");
+        setBaseSaveError(message);
+        showError("autosave:base", { title: "Base save blocked", description: message });
+        baseDirtyRef.current = true;
         onDirtyBase(selectedBase.relPath, true);
-        onSaveNotification?.("failed");
         return false;
       }
 
@@ -672,6 +687,7 @@ export const useBaseEditorState = ({
         draftRelPathRef.current = selectedBase.relPath;
       }
       setBaseSaveStatus("success");
+      clearError("autosave:base");
       skipNextDirtyRef.current = !hasNewerChanges;
       baseDirtyRef.current = hasNewerChanges;
       onDirtyBase(selectedBase.relPath, hasNewerChanges);
@@ -682,29 +698,35 @@ export const useBaseEditorState = ({
     } catch (err) {
       submittedBaseRef.current = null;
       console.error("[DataM8] Base entity save failed:", err);
+      const message = compactErrorMessage(err instanceof Error ? err.message : err, "Save failed.");
       setBaseSaveStatus("error");
-      setBaseSaveError((err as Error).message);
+      setBaseSaveError(message);
+      showError("autosave:base", { title: "Base save failed", description: message });
+      baseDirtyRef.current = true;
       onDirtyBase(selectedBase.relPath, true);
-      onSaveNotification?.("failed");
       return false;
     }
-  }, [baseDraft, baseEntities, baseJsonText, baseMode, onDirtyBase, onSaveBase, onSaveNotification, selectedBase, validateBaseDraft]);
+  }, [baseDraft, baseEntities, baseJsonText, baseMode, onDirtyBase, onSaveBase, onSaveNotification, selectedBase, validateBaseDraft, showError, clearError]);
 
-  const hasIncompleteBaseRequiredDraft = useCallback((): boolean => {
-    if (!selectedBase || baseMode === "json") return false;
+  const incompleteBaseRequiredDraftMessage = useCallback((): string | null => {
+    if (!selectedBase || baseMode === "json") return null;
     const content = baseDraft || selectedBase.content || {};
     const detected = detectBaseType(content, selectedBase.relPath);
     const validation = validateBaseDraft(detected.type, content);
-    return validation.errors.length > 0 || Object.keys(validation.missing).length > 0;
+    if (!validation.errors.length && !Object.keys(validation.missing).length) return null;
+    return baseValidationMessage(validation);
   }, [baseDraft, baseMode, selectedBase, validateBaseDraft]);
 
   const persistNow = useCallback(
     async (reason: PersistReason): Promise<boolean> => {
       if (!selectedBase || !baseDirtyRef.current) return true;
-      if (hasIncompleteBaseRequiredDraft()) {
+      const validationMessage = incompleteBaseRequiredDraftMessage();
+      if (validationMessage) {
+        setBaseSaveStatus("error");
+        setBaseSaveError(validationMessage);
+        showError("autosave:base", { title: "Base autosave blocked", description: validationMessage });
+        baseDirtyRef.current = true;
         onDirtyBase(selectedBase.relPath, true);
-        setBaseSaveStatus("idle");
-        setBaseSaveError(null);
         return shouldAllowIncompleteBaseDraftTransition(reason);
       }
       if (persistInFlightRef.current) {
@@ -736,7 +758,7 @@ export const useBaseEditorState = ({
       try { return await saving; }
       finally { if (persistInFlightRef.current === saving) persistInFlightRef.current = null; }
     },
-    [hasIncompleteBaseRequiredDraft, onDirtyBase, onSubmitBase, selectedBase],
+    [incompleteBaseRequiredDraftMessage, onDirtyBase, onSubmitBase, selectedBase, showError],
   );
 
   const persistLatestRef = useRef(persistNow);

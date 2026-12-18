@@ -1,3 +1,4 @@
+import { modelFolderPath } from "../locator-utils";
 import type { ModelEntity } from "../model-types";
 
 export type FolderRename = {
@@ -42,7 +43,7 @@ export function collectZoneFolderRenames(prevContent: unknown, nextContent: unkn
     const prevFolder = asNonEmptyString(zone.localFolderName) || zoneName;
     const nextFolder = nextByName.get(zoneName);
     if (nextFolder && nextFolder !== prevFolder) {
-      out.push({ fromFolder: `Model/${prevFolder}`, toFolder: `Model/${nextFolder}` });
+      out.push({ fromFolder: prevFolder, toFolder: nextFolder });
     }
   });
   return out;
@@ -64,7 +65,7 @@ export function collectZoneFolderDeletes(prevContent: unknown, nextContent: unkn
   prevZones.forEach((zone) => {
     const segment = zoneFolderSegment(zone);
     if (!segment) return;
-    const folderPath = `Model/${segment}`;
+    const folderPath = segment;
     if (renameFrom.has(folderPath)) return;
     if (!nextFolders.has(segment)) {
       deletes.add(folderPath);
@@ -86,8 +87,8 @@ export function collectDataProductFolderRenames(params: {
   const zonesForProduct = (name: string) => {
     const out = new Set<string>();
     modelEntities.forEach((entity) => {
-      const parts = (entity.relPath || "").split("/");
-      if (parts[2] === name && parts[1]) out.add(parts[1]);
+      const [zone, product] = modelFolderPath(entity).split("/");
+      if (product === name && zone) out.add(zone);
     });
     return Array.from(out);
   };
@@ -104,8 +105,8 @@ export function collectDataProductFolderRenames(params: {
     if (prevName && nextName && prevName !== nextName) {
       zones.forEach((zone) => {
         renames.push({
-          fromFolder: `Model/${zone}/${prevName}`,
-          toFolder: `Model/${zone}/${nextName}`,
+          fromFolder: `${zone}/${prevName}`,
+          toFolder: `${zone}/${nextName}`,
         });
       });
     }
@@ -121,8 +122,8 @@ export function collectDataProductFolderRenames(params: {
       const baseProductName = nextName || prevName || "";
       zones.forEach((zone) => {
         renames.push({
-          fromFolder: `Model/${zone}/${baseProductName}/${prevModuleName}`,
-          toFolder: `Model/${zone}/${baseProductName}/${nextModuleName}`,
+          fromFolder: `${zone}/${baseProductName}/${prevModuleName}`,
+          toFolder: `${zone}/${baseProductName}/${nextModuleName}`,
         });
       });
     }

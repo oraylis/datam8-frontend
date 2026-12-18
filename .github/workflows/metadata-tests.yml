@@ -1,0 +1,174 @@
+name: Desktop metadata tests
+
+on:
+  pull_request:
+    branches: [feature/solution-settings-ui, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/metadata-tests.yml'
+      - 'apps/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'submodules/datam8-generator'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-metadata-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: Windows metadata test suites
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout tested revisions and submodules
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Checkout pinned DataM8 Sample Solution
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: oraylis/datam8-sample-solution
+          ref: a68b91ff975b989e172a8d52fecd5646ca91031a
+          path: sample-solution-test-source
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.11.0'
+          enable-cache: true
+          cache-dependency-glob: submodules/datam8-generator/uv.lock
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Prepare the pinned Generator
+        working-directory: submodules/datam8-generator
+        run: uv sync --frozen --all-extras
+
+      - name: Record tested revisions
+        shell: pwsh
+        run: |
+          $frontend = git rev-parse HEAD
+          $generator = git -C submodules/datam8-generator rev-parse HEAD
+          $model = git -C submodules/datam8-generator/datam8-model rev-parse HEAD
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Frontend: $frontend | Generator: $generator | Model: $model | Runner: $env:RUNNER_OS $env:ImageVersion"
+
+      - name: Build Electron and renderer once
+        run: |
+          npm --workspace apps/desktop run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:web:electron
+
+      - name: Run deterministic Sales metadata lifecycle
+        id: lifecycle
+        if: always()
+        continue-on-error: true
+        run: node scripts/test-desktop-metadata.mjs
+
+      - name: Run persistence and autosave safety scenarios
+        id: persistence
+        if: always()
+        continue-on-error: true
+        run: node scripts/test-desktop-metadata.mjs --persistence
+
+      - name: Run Existing Sample Solution compatibility
+        id: sample_compatibility
+        if: always()
+        continue-on-error: true
+        env:
+          DATAM8_SAMPLE_SOLUTION_PATH: sample-solution-test-source
+        run: node scripts/test-desktop-sample-compatibility.mjs
+
+      - name: Run Desktop workspace regression
+        id: workspace
+        if: always()
+        continue-on-error: true
+        run: node scripts/test-desktop-workspaces.mjs
+
+      - name: Run native Generator persistence regressions
+        id: generator
+        if: always()
+        continue-on-error: true
+        working-directory: submodules/datam8-generator
+        run: uv run --frozen --all-extras pytest tests/test_016_base_rename.py tests/test_016_function_files.py tests/test_016_folder_rename.py tests/test_082_workspace.py --junitxml=../../artifacts/generator-persistence.xml
+
+      - name: Run metadata helpers and frontend tests
+        id: frontend
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          node --test scripts/metadata-tests/helpers.test.mjs
+          $helperResult = $LASTEXITCODE
+          npm --workspace apps/web run test
+          $frontendResult = $LASTEXITCODE
+          if ($helperResult -ne 0 -or $frontendResult -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: desktop-metadata-windows-results
+          path: |
+            artifacts/desktop-metadata-results
+            artifacts/desktop-workspace-results
+            artifacts/generator-persistence.xml
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Summarize suite outcomes
+        if: always()
+        shell: pwsh
+        env:
+          LIFECYCLE: ${{ steps.lifecycle.outcome }}
+          PERSISTENCE: ${{ steps.persistence.outcome }}
+          SAMPLE_COMPATIBILITY: ${{ steps.sample_compatibility.outcome }}
+          WORKSPACE: ${{ steps.workspace.outcome }}
+          GENERATOR: ${{ steps.generator.outcome }}
+          FRONTEND: ${{ steps.frontend.outcome }}
+        run: |
+          $results = [ordered]@{
+            'Sales metadata lifecycle' = $env:LIFECYCLE
+            'Persistence safety' = $env:PERSISTENCE
+            'Existing Sample Solution compatibility' = $env:SAMPLE_COMPATIBILITY
+            'Desktop workspace' = $env:WORKSPACE
+            'Generator persistence' = $env:GENERATOR
+            'Frontend and helpers' = $env:FRONTEND
+          }
+          foreach ($entry in $results.GetEnumerator()) {
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $($entry.Key): $($entry.Value)"
+          }
+          if ($results.Values | Where-Object { $_ -ne 'success' }) {
+            throw 'One or more Windows test suites failed; see their reports and artifacts.'
+          }
+
+  gate:
+    name: Windows metadata merge gate
+    if: always() && github.event_name == 'pull_request' && !github.event.pull_request.draft
+    needs: [windows]
+    runs-on: windows-2025
+    steps:
+      - name: Require all Windows test suites
+        shell: pwsh
+        env:
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          if ($env:WINDOWS_RESULT -ne 'success') {
+            throw 'The combined frontend and Generator Windows gate did not pass.'
+          }

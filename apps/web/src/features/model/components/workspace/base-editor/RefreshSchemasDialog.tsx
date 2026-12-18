@@ -30,7 +30,7 @@ import { useSolution } from "../../../../solution/SolutionContext";
 import { useModelEditor } from "../../../ModelEditorContext";
 import { apiBase } from "../../../../../config";
 import { readBackendErrorMessage } from "../../../../../shared/api/errorMessage";
-import { saveModelEntityByRelPath } from "../../../../../shared/api/v2Client";
+import { patchEntity } from "../../../../../shared/api/v2Client";
 import { modelLocatorFromRelPath } from "../../../locator-utils";
 import { ensureLoaded as ensureConnectorCatalogLoaded, useConnectorCatalog } from "../../../../../shared/connectors/connectorCatalog";
 import { ExternalModelSource } from "../../../generated-schema-types";
@@ -372,7 +372,8 @@ export const RefreshSchemasDialog = ({
       const failures: Record<string, ScanFailure> = {};
       await Promise.all(entitiesToScan.map(async (usage) => {
         try {
-          const locator = modelLocatorFromRelPath(usage.entityRelPath).replace(/^\/+/, "");
+          const current = modelEntities.find((entity) => entity.relPath === usage.entityRelPath);
+          const locator = (current?.locator || modelLocatorFromRelPath(usage.entityRelPath)).replace(/^\/+/, "");
           const response = await fetch(
             `${apiBase}/sources/compare?locator=${encodeURIComponent(locator)}&mode=${refreshMode}`,
             { signal: controller.signal },
@@ -530,7 +531,8 @@ export const RefreshSchemasDialog = ({
       const failures: Array<{ entityRelPath: string; message: string }> = [];
       for (const [entityRelPath, content] of nextByEntity) {
         try {
-          await saveModelEntityByRelPath(entityRelPath, content);
+          const current = modelEntities.find((entity) => entity.relPath === entityRelPath);
+          await patchEntity(current?.locator || modelLocatorFromRelPath(entityRelPath), content);
           updatedEntities.push({ entityRelPath, content });
           setEntityDraft(entityRelPath, null);
           setTabDirty(entityRelPath, "entity", false);

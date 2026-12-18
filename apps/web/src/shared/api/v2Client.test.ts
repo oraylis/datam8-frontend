@@ -204,6 +204,16 @@ describe("v2Client collection creation", () => {
     expect(fetchMock.mock.calls[1][0]).toMatch(/\/model\/save$/);
   });
 
+  it("surfaces a patch conflict without creating or saving anything", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ error: "Files changed on disk." }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(patchEntity("/modelEntities/Core/Customer", { description: "Draft" }))
+      .rejects.toMatchObject({ status: 409, message: "Files changed on disk." });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("PATCH");
+  });
+
   it("keeps existing items on PATCH without a file placement parameter", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
@@ -216,6 +226,25 @@ describe("v2Client collection creation", () => {
       expect.stringMatching(/\/entities\/propertyValues\/Priority\/Existing$/),
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ displayName: "Changed" }) }),
     );
+  });
+
+  it("sends explicit dynamic-field replacement and deletion options", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await patchEntity("/propertyValues/Priority/Existing", { name: "Existing" }, {
+      save: false,
+      replaceExtraFields: true,
+      deleteExtraFields: ["attr_1", "attr_2"],
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/entities/propertyValues/Priority/Existing");
+    expect(parsed.searchParams.get("replaceExtraFields")).toBe("true");
+    expect(parsed.searchParams.getAll("deleteExtraFields")).toEqual(["attr_1", "attr_2"]);
+    expect(init).toMatchObject({ method: "PATCH", body: JSON.stringify({ name: "Existing" }) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -23,6 +23,18 @@ async function waitForVite() {
   }
   throw new Error('Vite did not start');
 }
+async function browserEndpoint(profileRoot) {
+  const portFile = path.join(profileRoot, 'Profile', 'DevToolsActivePort');
+  let endpoint;
+  await expect.poll(() => {
+    if (!fs.existsSync(portFile)) return false;
+    const [port, socket] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+    if (!/^\d+$/.test(port) || !socket?.startsWith('/devtools/browser/')) return false;
+    endpoint = `ws://127.0.0.1:${port}${socket}`;
+    return true;
+  }).toBe(true);
+  return endpoint;
+}
 async function developmentPage(electronApp) {
   await electronApp.firstWindow();
   await expect.poll(() => electronApp.windows().some(candidate => candidate.url().startsWith('http://localhost:4320')), { timeout: 30_000 }).toBe(true);
@@ -59,13 +71,9 @@ try {
   const firstChild = (await childInfo())[0];
   simulationRoot = path.dirname(firstChild.args.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length));
   await expect.poll(() => logs.join('\n').includes('[update-sandbox]')).toBe(true);
-  const endpoints = async () => {
-    await expect.poll(() => /\[update-sandbox\] Debugger listening on (ws:\/\/[^\s]+)/.test(logs.join('\n'))).toBe(true);
-    await expect.poll(() => /\[update-sandbox\]\s*DevTools listening on (ws:\/\/[^\s]+)/.test(logs.join('\n'))).toBe(true);
-    return { node: logs.join('\n').match(/\[update-sandbox\] Debugger listening on (ws:\/\/[^\s]+)/)[1], browser: logs.join('\n').match(/\[update-sandbox\]\s*DevTools listening on (ws:\/\/[^\s]+)/)[1] };
-  };
-  const address = await endpoints();
-  inspector = new WebSocket(address.node);
+  const nodeEndpoint = /\[update-sandbox\] Debugger listening on (ws:\/\/[^\s]+)/;
+  await expect.poll(() => nodeEndpoint.test(logs.join('\n'))).toBe(true);
+  inspector = new WebSocket(logs.join('\n').match(nodeEndpoint)[1]);
   await new Promise((resolve, reject) => { inspector.addEventListener('open', resolve, { once: true }); inspector.addEventListener('error', reject, { once: true }); });
   let nextId = 1; const pending = new Map();
   inspector.addEventListener('message', event => { const message = JSON.parse(String(event.data)); if (pending.has(message.id)) { const { resolve, reject } = pending.get(message.id); pending.delete(message.id); message.error ? reject(new Error(message.error.message)) : resolve(message.result); } });
@@ -76,7 +84,7 @@ try {
     if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
     return response.result?.value;
   } };
-  browser = await chromium.connectOverCDP(address.browser);
+  browser = await chromium.connectOverCDP(await browserEndpoint(simulationRoot));
   page = browser.contexts()[0].pages().find(candidate => candidate.url().startsWith('http://localhost:4320')) || browser.contexts()[0].pages()[0];
   await expect(page.getByRole('heading', { name: 'Update Simulation', exact: true })).toBeVisible();
   expect(fs.realpathSync(await app.evaluate(({ app }) => app.getPath('userData')))).toBe(fs.realpathSync(path.join(simulationRoot, 'Profile')));
@@ -207,7 +215,6 @@ try {
   console.log('PASS: developer frontend entry, isolated process/profile/port, repeated open focuses one child, close/reopen makes a fresh profile, parent shutdown cleans up');
   // A killed parent cannot run its own shutdown callbacks. The child must quit
   // on IPC disconnect and remove its profile after Chromium releases it.
-  const orphanLogIndex = logs.length;
   orphanParent = await _electron.launch({ executablePath: require('electron'), args: [path.join(root, 'apps/desktop'), `--user-data-dir=${path.join(temp, 'Orphan parent profile')}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env, timeout: 60_000 });
   orphanParent.process().stderr?.on('data', chunk => logs.push(String(chunk)));
   const orphanPage = await developmentPage(orphanParent);
@@ -219,9 +226,7 @@ try {
   await expect(orphanPage.getByRole('button', { name: 'Open Update Simulation' })).toBeEnabled();
   const orphanChild = (await orphanChildren())[0];
   const orphanRoot = path.dirname(orphanChild.args.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length));
-  await expect.poll(() => /\[update-sandbox\]\s*DevTools listening on (ws:\/\/[^\s]+)/.test(logs.slice(orphanLogIndex).join('\n'))).toBe(true);
-  const orphanEndpoint = logs.slice(orphanLogIndex).join('\n').match(/\[update-sandbox\]\s*DevTools listening on (ws:\/\/[^\s]+)/)[1];
-  browser = await chromium.connectOverCDP(orphanEndpoint);
+  browser = await chromium.connectOverCDP(await browserEndpoint(orphanRoot));
   const orphanSimulation = browser.contexts()[0].pages().find(candidate => candidate.url().startsWith('http://localhost:4320')) || browser.contexts()[0].pages()[0];
   await orphanSimulation.getByRole('button', { name: 'Open Example Solution' }).click();
   await expect(orphanSimulation.getByText('Customer', { exact: true }).first()).toBeVisible({ timeout: 60_000 });

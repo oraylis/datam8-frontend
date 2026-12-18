@@ -64,7 +64,7 @@ export function Workspace({
   activeTab: Tab;
   activeWorkTab: string | null;
   selectedEntity: ModelEntity | null;
-  onSave: (updated: ModelEntity) => Promise<void>;
+  onSave: (updated: ModelEntity) => Promise<ModelEntity>;
   baseEntities: BaseEntity[];
   selectedBase: BaseEntity | null;
   onSelectBase: (relPath: string, title?: string) => void;

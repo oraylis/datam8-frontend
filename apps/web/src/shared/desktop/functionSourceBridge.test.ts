@@ -36,6 +36,8 @@ describe("functionSourceBridge", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
+      if (url.endsWith("/functions/1") && init?.method === "POST") return new Response(null, { status: 204 });
+      if (url.endsWith("/functions/1/2") && init?.method === "DELETE") return new Response(null, { status: 204 });
       throw new Error(`Unexpected fetch: ${url} ${init?.method || "GET"}`);
     }) as unknown as typeof fetch;
   });
@@ -48,8 +50,6 @@ describe("functionSourceBridge", () => {
 
   it("reads snake_case source_code from the Generator Functions API", async () => {
     const content = await readFunctionSource({
-      relPath: "model/020_gold/api_audit_function_entity.json",
-      source: "clean_data.py",
       modelEntityId: 1,
       stepNo: 1,
     });
@@ -59,8 +59,6 @@ describe("functionSourceBridge", () => {
 
   it("updates function source through POST /functions/{modelEntityId}/{stepNo}", async () => {
     await saveFunctionSource({
-      relPath: "model/020_gold/api_audit_function_entity.json",
-      source: "clean_data.py",
       modelEntityId: 1,
       stepNo: 1,
       content: "def transform(df):\n    return df.limit(10)\n",
@@ -77,8 +75,6 @@ describe("functionSourceBridge", () => {
 
   it("moves function source through POST /functions/{modelEntityId}/{stepNo}/move", async () => {
     await renameFunctionSource({
-      relPath: "model/020_gold/api_audit_function_entity.json",
-      fromSource: "clean_data.py",
       toSource: "functions/clean_data.py",
       modelEntityId: 1,
       stepNo: 1,
@@ -88,47 +84,34 @@ describe("functionSourceBridge", () => {
       expect.stringMatching(/\/functions\/1\/1\/move$/),
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ newPath: "functions/clean_data.py", force: true }),
+        body: JSON.stringify({ newPath: "functions/clean_data.py" }),
       }),
     );
   });
 
-  it("creates a function source through the temporary Electron file bridge", async () => {
-    const saveFunctionSourceToDisk = vi.fn(async () => ({ path: "model/entity/clean_data.py" }));
-    vi.stubGlobal("window", {
-      desktop: {
-        isElectron: true,
-        solution: { saveFunctionSource: saveFunctionSourceToDisk },
-      },
-    });
-
+  it("creates a function transformation and source through POST /functions/{modelEntityId}", async () => {
     await createFunctionSource({
-      relPath: "model/020_gold/entity.json",
       source: "clean_data.py",
-      entityName: "entity",
+      modelEntityId: 1,
+      stepNo: 2,
+      name: "clean_data",
     });
 
-    expect(saveFunctionSourceToDisk).toHaveBeenCalledWith(
-      expect.objectContaining({ source: "clean_data.py", content: "", createOnly: true }),
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/\/functions\/1$/),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ stepNo: 2, name: "clean_data", source: "clean_data.py", sourceCode: "" }),
+      }),
     );
   });
 
-  it("deletes a function source through the temporary Electron file bridge", async () => {
-    const deleteFunctionSourceFromDisk = vi.fn(async () => ({ path: "model/entity/clean_data.py" }));
-    vi.stubGlobal("window", {
-      desktop: {
-        isElectron: true,
-        solution: { deleteFunctionSource: deleteFunctionSourceFromDisk },
-      },
-    });
-
+  it("deletes a function transformation and source through DELETE /functions/{modelEntityId}/{stepNo}", async () => {
     await deleteFunctionSource({
-      relPath: "model/020_gold/entity.json",
-      source: "clean_data.py",
+      modelEntityId: 1,
+      stepNo: 2,
     });
 
-    expect(deleteFunctionSourceFromDisk).toHaveBeenCalledWith(
-      expect.objectContaining({ source: "clean_data.py" }),
-    );
+    expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/functions\/1\/2$/), expect.objectContaining({ method: "DELETE" }));
   });
 });

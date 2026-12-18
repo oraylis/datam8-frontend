@@ -1,3 +1,5 @@
+import { BackendApiError } from "./backendClient";
+import { readBackendErrorMessage } from "./errorMessage";
 import { apiBase } from "../../config";
 import { folderPathFromRelPath, modelLocatorFromRelPath } from "../../features/model/locator-utils";
 import type { ModelEntityContent } from "../../features/model/model-types";
@@ -33,20 +35,10 @@ function friendlyHttpError(status: number): string {
   return "The request failed unexpectedly. Please try again.";
 }
 
-function normalizeErrorMessage(payload: unknown, fallback: string): string {
-  if (isJsonRecord(payload)) {
-    const message = payload.message;
-    if (typeof message === "string" && message.trim()) return message;
-    const detail = payload.detail;
-    if (typeof detail === "string" && detail.trim()) return detail;
-  }
-  return fallback;
-}
-
 async function parseResponse(response: Response): Promise<EntityResponsePayload> {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(normalizeErrorMessage(payload, friendlyHttpError(response.status)));
+    throw new BackendApiError(readBackendErrorMessage(payload, friendlyHttpError(response.status)), response.status);
   }
   return isJsonRecord(payload) ? payload : {};
 }
@@ -82,13 +74,25 @@ export async function getEntities(locator = "/"): Promise<EntityResponseItem[]> 
   return Array.isArray(payload?.items) ? payload.items : [];
 }
 
-export async function patchEntity(locator: string, patch: JsonRecord, opts?: { save?: boolean }): Promise<EntityResponseItem | undefined> {
+export async function patchEntity(
+  locator: string,
+  patch: JsonRecord,
+  opts?: { save?: boolean; replaceExtraFields?: boolean; deleteExtraFields?: string[] },
+): Promise<EntityResponseItem | undefined> {
   return patchEntityInternal(locator, patch, opts ?? { save: true });
 }
 
-async function patchEntityInternal(locator: string, patch: JsonRecord, opts?: { save?: boolean }): Promise<EntityResponseItem | undefined> {
+async function patchEntityInternal(
+  locator: string,
+  patch: JsonRecord,
+  opts?: { save?: boolean; replaceExtraFields?: boolean; deleteExtraFields?: string[] },
+): Promise<EntityResponseItem | undefined> {
   const normalized = locator.startsWith("/") ? locator : `/${locator}`;
-  const response = await fetch(`${apiBase}/entities${normalized}`, {
+  const params = new URLSearchParams();
+  if (opts?.replaceExtraFields) params.set("replaceExtraFields", "true");
+  opts?.deleteExtraFields?.forEach((name) => params.append("deleteExtraFields", name));
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const response = await fetch(`${apiBase}/entities${normalized}${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -177,15 +181,6 @@ export async function saveModel(locator?: string): Promise<void> {
     body: JSON.stringify(locator ? { locator } : {}),
   });
   await parseResponse(response);
-}
-
-export async function saveModelEntityByRelPath(relPath: string, content: JsonRecord, opts?: { save?: boolean }): Promise<void> {
-  const locator = modelLocatorFromRelPath(relPath);
-  try {
-    await patchEntity(locator, content, opts);
-  } catch {
-    await createEntity(locator, content, opts);
-  }
 }
 
 export async function createModelEntityByRelPath(relPath: string, content: JsonRecord, opts?: { save?: boolean }): Promise<ModelEntityContent & { id: number }> {

@@ -34,6 +34,7 @@ type EntityEditorProps = {
   setFormState: React.Dispatch<React.SetStateAction<{ name?: string; displayName?: string; description?: string }>>;
   jsonText: string;
   setJsonText: React.Dispatch<React.SetStateAction<string>>;
+  saveError: string | null;
   setSaveError: React.Dispatch<React.SetStateAction<string | null>>;
   attributes: EntityAttribute[];
   setAttributes: React.Dispatch<React.SetStateAction<EntityAttribute[]>>;
@@ -86,13 +87,14 @@ type EntityEditorProps = {
   persistNow: (
     reason: "text-blur" | "dropdown-change" | "tab-switch" | "add-item" | "delete-item" | "undo-delete",
   ) => Promise<boolean>;
+  saveNow: () => Promise<boolean>;
   persistAfterStateFlush: (
     reason: "text-blur" | "dropdown-change" | "tab-switch" | "add-item" | "delete-item" | "undo-delete",
   ) => void;
 };
 
 export const EntityEditor = (props: EntityEditorProps) => {
-  const { selectedEntity, mode, setMode, entitySection, setEntitySection, formState, setFormState, jsonText, setJsonText, setSaveError, attributes, setAttributes, sources, setSources, relationships, setRelationships, transformations, setTransformations, properties, setProperties, openAttributeDetails, setOpenAttributeDetails, openMappingDetails, setOpenMappingDetails, collapsedMappings, setCollapsedMappings, relationshipZones, setRelationshipZones, openTransformSources, setOpenTransformSources, transformSourceCache, setTransformSourceCache, transformSourceDirty, setTransformSourceDirty, markEntityDirty, propertyOptions, dataSourceOptions, dataSourceDetails, entityPropertyRows, entityInheritedProps, effectiveDataProduct, effectiveDataModule, zones, zoneFromRelPath, modelEntities, resolveEntityMetaById, resolveEntityNameById, transformKinds, normalizeTransformations, updateTransformation, reorderTransformations, dragTransformIndex, onJumpToEntity, onJumpToDataSource, dataTypes, solutionPath, attributeTypeOptions, dataTypeDefinitions, persistNow, persistAfterStateFlush } = props;
+  const { selectedEntity, mode, setMode, entitySection, setEntitySection, formState, setFormState, jsonText, setJsonText, setSaveError, attributes, setAttributes, sources, setSources, relationships, setRelationships, transformations, setTransformations, properties, setProperties, openAttributeDetails, setOpenAttributeDetails, openMappingDetails, setOpenMappingDetails, collapsedMappings, setCollapsedMappings, relationshipZones, setRelationshipZones, openTransformSources, setOpenTransformSources, transformSourceCache, setTransformSourceCache, transformSourceDirty, setTransformSourceDirty, markEntityDirty, propertyOptions, dataSourceOptions, dataSourceDetails, entityPropertyRows, entityInheritedProps, effectiveDataProduct, effectiveDataModule, zones, zoneFromRelPath, modelEntities, resolveEntityMetaById, resolveEntityNameById, transformKinds, normalizeTransformations, updateTransformation, reorderTransformations, dragTransformIndex, onJumpToEntity, onJumpToDataSource, dataTypes, solutionPath, attributeTypeOptions, dataTypeDefinitions, persistNow, saveNow, persistAfterStateFlush } = props;
 
   const inheritedFolderSet = useMemo(
     () => new Set((entityInheritedProps?.folderProps || []).map((p) => `${p?.property || ""}`).filter(Boolean)),
@@ -578,7 +580,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
                     onClick={() => {
                       if (sec === entitySection) return;
                       void (async () => {
-                        const canSwitch = await persistNow("tab-switch");
+                        const canSwitch = await saveNow();
                         if (!canSwitch) return;
                         setEntitySection(sec);
                       })();
@@ -884,9 +886,8 @@ export const EntityEditor = (props: EntityEditorProps) => {
                   setSaveError={setSaveError}
                   markEntityDirty={markEntityDirty}
                   selectedEntity={selectedEntity}
-                  entityName={String(formState?.name || selectedEntity?.content?.name || selectedEntity?.name || "")}
-                  solutionPath={solutionPath}
                   onCommit={persistAfterStateFlush}
+                  saveNow={saveNow}
                   onDeleteTransformation={() => persistAfterStateFlush("delete-item")}
                 />
               )}

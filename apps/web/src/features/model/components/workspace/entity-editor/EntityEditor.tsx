@@ -1,8 +1,8 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PropertyAssignment } from "@datam8/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Textarea } from "@datam8/ui";
-import { Check, ChevronDown, Minus, X } from "lucide-react";
+import { Check, ChevronDown, GitBranch, Minus, X } from "lucide-react";
 import type { EntitySection, ModelEntity, PropertyOption } from "../../../model-types";
 import { ActionButton } from "../common/ActionButton";
 import { EditorPanelHeader } from "../common/EditorPanelHeader";
@@ -23,6 +23,12 @@ import type {
   EntityTransformation,
 } from "./types";
 import { HistoryType } from "../../../generated-schema-types.ts";
+
+const EntityLineage = lazy(() => import("../../../lineage/EntityLineage"));
+const prepareLineage = () => {
+  void import("../../../lineage/EntityLineage").catch(() => {});
+  void import("../../../lineage/lineageLayoutRuntime").then(({ warmLineageLayout }) => warmLineageLayout()).catch(() => {});
+};
 
 type EntityEditorProps = {
   selectedEntity: ModelEntity | null;
@@ -96,10 +102,16 @@ type EntityEditorProps = {
 export const EntityEditor = (props: EntityEditorProps) => {
   const { selectedEntity, mode, setMode, entitySection, setEntitySection, formState, setFormState, jsonText, setJsonText, setSaveError, attributes, setAttributes, sources, setSources, relationships, setRelationships, transformations, setTransformations, properties, setProperties, openAttributeDetails, setOpenAttributeDetails, openMappingDetails, setOpenMappingDetails, collapsedMappings, setCollapsedMappings, relationshipZones, setRelationshipZones, openTransformSources, setOpenTransformSources, transformSourceCache, setTransformSourceCache, transformSourceDirty, setTransformSourceDirty, markEntityDirty, propertyOptions, dataSourceOptions, dataSourceDetails, entityPropertyRows, entityInheritedProps, effectiveDataProduct, effectiveDataModule, zones, zoneFromRelPath, modelEntities, resolveEntityMetaById, resolveEntityNameById, transformKinds, normalizeTransformations, updateTransformation, reorderTransformations, dragTransformIndex, onJumpToEntity, onJumpToDataSource, dataTypes, solutionPath, attributeTypeOptions, dataTypeDefinitions, persistNow, saveNow, persistAfterStateFlush } = props;
 
+  const [lineageOpen, setLineageOpen] = useState(false);
   const inheritedFolderSet = useMemo(
     () => new Set((entityInheritedProps?.folderProps || []).map((p) => `${p?.property || ""}`).filter(Boolean)),
     [entityInheritedProps],
   );
+
+  const lineageEntity = useMemo(() => selectedEntity ? {
+    ...selectedEntity,
+    content: { ...selectedEntity.content, ...formState, sources, attributes, relationships },
+  } : null, [selectedEntity, formState, sources, attributes, relationships]);
 
   const entityPropertyChipItems = useMemo(
     (): PropertyChipItem[] =>
@@ -532,8 +544,31 @@ export const EntityEditor = (props: EntityEditorProps) => {
       <EditorPanelHeader
         eyebrow={selectedEntity.relPath}
         title={
-          <div className="panel__title-row">
+          <div className="panel__title-row panel__title-row--entity">
             <span className="panel__title-text panel__title-text--entity">{selectedEntity.name}</span>
+            {mode === "form" ? (
+              <div className="entity-view-switch">
+                <IconBtn
+                  type="button"
+                  className="entity-view-switch__button"
+                  aria-label="Lineage"
+                  title={lineageOpen ? "Back to editor" : "Show lineage"}
+                  aria-pressed={lineageOpen}
+                  aria-controls="entity-lineage-view"
+                  onMouseEnter={prepareLineage}
+                  onFocus={prepareLineage}
+                  onClick={() => {
+                    if (!lineageOpen) prepareLineage();
+                    void (async () => {
+                      if (!await saveNow()) return;
+                      setLineageOpen((open) => !open);
+                    })();
+                  }}
+                >
+                  <GitBranch size={15} fill="none" aria-hidden="true" />
+                </IconBtn>
+              </div>
+            ) : null}
           </div>
         }
         meta={
@@ -568,10 +603,10 @@ export const EntityEditor = (props: EntityEditorProps) => {
           ) : null
         }
       />
-      <div className="panel__body panel__body--entity-editor" onBlurCapture={handleTextFieldBlurCapture}>
+      <div className={`panel__body panel__body--entity-editor ${mode === "form" && lineageOpen ? "panel__body--lineage" : ""}`} onBlurCapture={handleTextFieldBlurCapture}>
         {mode === "form" ? (
           <>
-            <div className="section-nav-row entity-section-nav-row">
+            {!lineageOpen ? <div className="section-nav-row entity-section-nav-row">
               <div className="section-nav">
                 {(["overview", "attributes", "sources", "relationships", "transformations"] as EntitySection[]).map((sec) => (
                   <button
@@ -700,7 +735,12 @@ export const EntityEditor = (props: EntityEditorProps) => {
                   </ActionButton>
                 ) : null}
               </div>
-            </div>
+            </div> : null}
+            {lineageOpen && lineageEntity ? (
+              <Suspense fallback={<p role="status">Loading entity lineage…</p>}>
+                <EntityLineage key={selectedEntity.relPath} entities={modelEntities} current={lineageEntity} onOpenEntity={onJumpToEntity} />
+              </Suspense>
+            ) : <>
             {entitySection === "overview" && (
               <div className="stack">
                 <div className="form-shell form-shell--identity entity-overview-shell">
@@ -891,6 +931,7 @@ export const EntityEditor = (props: EntityEditorProps) => {
                   onDeleteTransformation={() => persistAfterStateFlush("delete-item")}
                 />
               )}
+            </>}
             </>
           ) : (
             <div>
